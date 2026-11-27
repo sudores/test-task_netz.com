@@ -31,6 +31,13 @@
 
 set -euo pipefail
 
+# shellcheck source=scripts/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+require_yq
+require_jq
+require_gh
+
 environment="${1:?environment}"
 repository_url="${2:?image repository, without a tag or digest}"
 digest="${3:?image digest, sha256:...}"
@@ -54,6 +61,10 @@ for attempt in 1 2 3; do
   jq -r '.content' "${workdir}/response.json" | base64 -d > "${workdir}/before.yaml"
   cp "${workdir}/before.yaml" "${workdir}/after.yaml"
 
+  # `del` rather than setting newTag to null: kustomize reads a null newTag as
+  # an empty tag and renders `image:` with a trailing colon -- a pull failure
+  # that looks like a registry problem.
+  #
   # Three fields, one file:
   #   images[0]                 what the Rollout's container runs
   #   configMapGenerator        the digest handed back to the process as
@@ -64,8 +75,8 @@ for attempt in 1 2 3; do
   #                             nothing else in the manifest moved
   IMAGE_REPOSITORY="${repository_url}" IMAGE_DIGEST="${digest}" \
     yq -i '
+      del(.images[0].newTag) |
       .images[0].newName = strenv(IMAGE_REPOSITORY) |
-      .images[0].newTag = null |
       .images[0].digest = strenv(IMAGE_DIGEST) |
       .configMapGenerator[0].literals = ["IMAGE_DIGEST=" + strenv(IMAGE_DIGEST)]
     ' "${workdir}/after.yaml"

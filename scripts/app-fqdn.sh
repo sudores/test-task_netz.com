@@ -22,6 +22,11 @@
 
 set -euo pipefail
 
+# shellcheck source=scripts/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+require_yq
+
 environment="${1:?environment}"
 manifest="gitops/apps/checkout/overlays/${environment}/ingress.yaml"
 
@@ -30,7 +35,8 @@ if [ ! -f "${manifest}" ]; then
   exit 1
 fi
 
-fqdn="$(yq -r '.spec.rules[0].host' "${manifest}")"
+# No -r: mikefarah's yq unwraps a scalar by default and has no -r flag.
+fqdn="$(yq '.spec.rules[0].host' "${manifest}")"
 
 case "${fqdn}" in
   ""|"null")

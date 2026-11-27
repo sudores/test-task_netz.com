@@ -19,6 +19,13 @@
 
 set -euo pipefail
 
+# shellcheck source=scripts/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+require_yq
+require_jq
+require_gh
+
 usage() {
   cat >&2 <<'USAGE'
 usage: rollback.sh [-y] <staging|prod> <reason> [digest]
@@ -58,7 +65,7 @@ echo "repository:  ${repository}"
 echo "environment: ${environment}"
 
 # What is running now, from the overlay the cluster is reconciling against.
-if current="$(fetch "${overlay}/kustomization.yaml" | yq -r '.images[0].digest')"; then
+if current="$(fetch "${overlay}/kustomization.yaml" | yq '.images[0].digest')"; then
   echo "running now: ${current}"
 else
   echo "running now: could not read ${overlay}/kustomization.yaml" >&2

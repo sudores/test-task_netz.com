@@ -263,6 +263,13 @@ jobs:
             echo "::endgroup::"
           done
 
+      # Duplicate YAML keys are silently last-one-wins, so a discarded
+      # scheduling or admission-control block looks exactly like a correct file.
+      # This caught a real one while the chart was being written, which is why
+      # it blocks rather than warns. See the script's docstring.
+      - name: yaml
+        run: python3 scripts/check-yaml.py
+
       # The lock file is the only pin that cannot be written by hand, and it is
       # not committed yet. Reported as a notice rather than a failure, because
       # failing every pull request over a known, documented gap teaches people

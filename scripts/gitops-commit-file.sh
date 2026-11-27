@@ -20,6 +20,12 @@
 
 set -euo pipefail
 
+# shellcheck source=scripts/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+require_jq
+require_gh
+
 path="${1:?path in the repository}"
 local_file="${2:?local file to commit}"
 message="${3:?commit message}"
