@@ -70,7 +70,7 @@ variable "permissions_boundary_arn" {
     happens. Making it required moves that failure to plan time, where it is a
     missing argument rather than an AccessDenied mid-run.
   EOT
-  type = string
+  type        = string
 
   validation {
     condition     = can(regex("^arn:aws:iam::[0-9]{12}:policy/", var.permissions_boundary_arn))
