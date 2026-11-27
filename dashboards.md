@@ -40,7 +40,7 @@ that claim can be checked without one — which is the position this repository 
   - [4. Platform & cost](#4-platform--cost)
 - [The OTel / VictoriaMetrics / Grafana stub](#the-otel--victoriametrics--grafana-stub)
 - [Sentry for app errors, and where the boundary sits](#sentry-for-app-errors-and-where-the-boundary-sits)
-- [Known weaknesses in the rules as authored](#known-weaknesses-in-the-rules-as-authored)
+- [Defects found reading the rules](#defects-found-reading-the-rules)
 - [What is not observable here](#what-is-not-observable-here)
 - [How to verify a rule without a cluster](#how-to-verify-a-rule-without-a-cluster)
 - [Register rows](#register-rows)
@@ -160,7 +160,7 @@ not exist, and a query that references it will return no data rather than an err
 - **Probes and scrapes are counted.** `instrument` wraps both muxes, so `GET /healthz`,
   `GET /readyz`, `GET /version` and `GET /metrics` all increment `http_requests_total`. This matters
   more than it looks and is the first entry under
-  [Known weaknesses](#known-weaknesses-in-the-rules-as-authored).
+  [Defects found reading the rules](#defects-found-reading-the-rules).
 - **`/metrics` is on its own listener, port 9090.** Not a path on 8080. The Ingress backend names the
   `http` port, so nothing routes to 9090 from outside the cluster; a scrape target that names the
   running image digest and the whole route table is reconnaissance for anyone outside and of no use to
@@ -256,7 +256,7 @@ Two things the clamp does **not** do, both worth knowing before trusting a panel
   job, not the clamp's.
 - It does not bound a **tiny** denominator. One request in five minutes is a rate of 0.0033, which is far
   above `1e-9`, so the clamp never engages and a single 5xx reads as a 100% error ratio. See
-  [Known weaknesses](#known-weaknesses-in-the-rules-as-authored) — `CheckoutDigestFailing` guards
+  [Defects found reading the rules](#defects-found-reading-the-rules) — `CheckoutDigestFailing` guards
   against exactly this with a minimum-traffic conjunction, and the aggregate alerts do not.
 
 ---
@@ -374,13 +374,20 @@ Two precisions, because "the same number" is a weaker claim than it sounds:
   the measurement, and they will disagree about reality in the ordinary case where only the canary is
   broken — which is exactly why there are three and not one. The analysis is the fast, authoritative
   path; the gate is the slower black-box second opinion that decides whether *promotion* continues.
-- **The gate's effective threshold is nearer 3% than 2%.** It uses integer arithmetic on purpose (the
-  only floating-point tool guaranteed to be present is `awk`, and a gate should not depend on more than
-  it has to), so `error_percent` is `failed * 100 / total` floored. In staging that is ≈150 probes at a
-  2 s interval: 4 failures floors to 2 and passes, 5 failures floors to 3 and fails — so the real
-  tripping point is 3.3%. In production, ≈300 probes, it is about 3%. The direction is permissive, and
-  the thing that makes that acceptable is that the gate is not what protects the canary: the
-  `AnalysisTemplate`, which has no such rounding and `failureLimit: 0`, aborts first.
+- **The gate's threshold was not 2% until this document was written, and the fix is worth knowing
+  about.** It still uses integer arithmetic on purpose — the only floating-point tool guaranteed to be
+  present is `awk`, and a gate should not depend on more than it has to — but it used to compare a
+  *floored percentage*: `failed * 100 / total`. At staging's ≈150 probes, 4 failures floored to 2 and
+  passed while 5 floored to 3 and failed, so the real tripping point was 3.3% there and about 3% in
+  production. A gate whose effective limit depends on the sample size is not the limit anybody agreed
+  to, and it is the specific failure this "same number in three places" claim exists to prevent. The
+  comparison is now cross-multiplied — `failed * 100 > total * max_error_percent` — which is exact at
+  2% for any sample size, and the floored percentage survives only in the log line.
+
+  The direction of the old error was permissive, and what kept that from mattering is that the gate is
+  not the thing protecting the canary: the `AnalysisTemplate`, which has no rounding and
+  `failureLimit: 0`, aborts first. Worth stating plainly rather than leaving as reassurance — a
+  second opinion that silently disagrees with the first by a third is not a second opinion.
 
 The alert's own `for: 5m` on a 5-minute rate means roughly ten minutes from onset to page, by which
 time Argo Rollouts has long since aborted an in-flight canary. That is intended: this alert's real job
@@ -501,7 +508,7 @@ Two things it still does not cover, said here rather than discovered later:
   service whose merchant traffic has been black-holed at the edge still answers kubelet probes and
   scrapes, so `checkout:request_rate5m` remains a healthy-looking few requests per second and nothing
   fires. This is the most serious gap in the current rules and it is the first
-  [known weakness](#known-weaknesses-in-the-rules-as-authored).
+  [known weakness](#defects-found-reading-the-rules).
 
 ### CheckoutDigestFailing, and revision-scoped analysis
 
@@ -527,7 +534,7 @@ The `and on (digest)` conjunction is a **minimum-traffic guard**: more than 0.2 
 Without it, one failed request on a digest that is nearly idle — a terminating pod, a canary at the
 first weight step — is a 100% error ratio and a page. The guard is the thing the aggregate burn alerts
 lack, and that asymmetry is the second
-[known weakness](#known-weaknesses-in-the-rules-as-authored).
+[known weakness](#defects-found-reading-the-rules).
 
 The complementary axis is `rollouts_pod_template_hash`, and the two are not interchangeable:
 
@@ -828,7 +835,7 @@ clamp_min(sum by (digest) (rate(http_requests_total{namespace="checkout"}[5m])),
 missing. Use the recording rule as the primary series and this as a second, hidden-by-default query, or
 accept the gaps — but do not quietly replace the rule with this expression, because then there are two
 definitions of error-ratio-by-digest and the alert reads the other one. The cleaner fix is in
-`slo-rules.yaml`, and it is in [Known weaknesses](#known-weaknesses-in-the-rules-as-authored).
+`slo-rules.yaml`, and it is in [Defects found reading the rules](#defects-found-reading-the-rules).
 
 **3.3 — Error ratio by revision** (timeseries, percent, threshold at 0.02)
 
@@ -1215,66 +1222,57 @@ that has no `NetworkPolicy` and, in staging, one NAT gateway. Both belong in
 
 ---
 
-## Known weaknesses in the rules as authored
+## Defects found reading the rules
 
 Nobody has read these expressions against a running series database. What follows is the result of
-reading them closely against [`app/main.go`](app/main.go) and the scrape config, in severity order. They
-are recorded here because `slo-rules.yaml` is the authority and this document does not get to quietly
-disagree with it.
+reading them closely against [`app/main.go`](app/main.go) and the scrape config, in severity order.
 
-### 1. The availability SLI is not route-scoped, so probe traffic dilutes it — and can hide a total outage
+**Two of them were fixed in the same change that added this document**, and they are written up as
+found-and-fixed rather than quietly deleted: the defect is the interesting part, and the second one is
+the reason they had to move together. The rest are open and recorded, because
+[`slo-rules.yaml`](gitops/platform/observability/slo-rules.yaml) is the authority and this document
+does not get to quietly disagree with it.
 
-`checkout:error_ratio5m` and its three siblings divide 5xx by **all** requests in the namespace:
+### 1. The availability SLI was not route-scoped — fixed
 
-```promql
-sum(rate(http_requests_total{namespace="checkout",status="5xx"}[5m]))
-  /
-clamp_min(sum(rate(http_requests_total{namespace="checkout"}[5m])), 1e-9)
-```
-
-`instrument` wraps both muxes, so that denominator includes `GET /healthz`, `GET /readyz`,
-`GET /version` and `GET /metrics`. The latency rule **is** route-scoped to `POST /api/checkout`, with a
-comment saying it is recorded separately "rather than being diluted by the probes" — so the asymmetry
-looks unintended rather than considered.
+`checkout:error_ratio5m` and its three siblings divided 5xx by **all** requests in the namespace, and
+`instrument` wraps both muxes — so the denominator included `GET /healthz`, `GET /readyz`,
+`GET /version` and `GET /metrics`. The latency rule **was** already route-scoped to
+`POST /api/checkout`, with a comment about not being diluted by the probes, which is what made the
+asymmetry look unintended rather than considered.
 
 The floor is quantifiable. Per pod: liveness every 10 s (0.1/s), readiness every 5 s (0.2/s), the ALB
 health check every 10 s (0.1/s), and the scrape every 15 s against two Services (0.13/s) — about
 0.53 req/s, all `2xx`. Six replicas in production is **≈3.2 req/s of permanent, always-successful
-traffic**; staging's two replicas give ≈1.1.
+traffic**; staging's two replicas give ≈1.1. So a total failure of `POST /api/checkout` read as roughly
+**25%**, not 100%, and burned the month's budget about four times slower than it should have.
 
-Two consequences:
+The worse consequence, and the one that made this the most serious finding in the file: **an
+edge-side outage fired nothing at all.** If Cloudflare or the ALB stops delivering merchant traffic,
+the kubelet keeps probing and vmagent keeps scraping from *inside* the cluster. `request_rate5m`
+stays healthy, every ratio goes to a clean zero, `absent()` is false and the P95 goes NaN — and
+checkout is completely unreachable from the internet with no alert firing anywhere.
 
-- **The budget is inflated by the probe share.** If probes are 75% of all requests, the error ratio reads
-  one quarter of the true business error ratio, and the real objective being enforced is 99.975% on
-  checkout requests — or, seen the other way, a complete failure of `POST /api/checkout` reads as a 25%
-  error rate rather than 100%, and burns the month's budget four times slower than it should.
-- **An edge-side outage is invisible.** If Cloudflare or the ALB stops delivering merchant traffic, the
-  kubelet keeps probing and vmagent keeps scraping from inside the cluster. `checkout:request_rate5m`
-  stays at a healthy-looking few req/s, every error ratio is 0, `absent()` is false, the P95 goes NaN,
-  and **no alert in this file fires while checkout is completely unreachable.** This is the most serious
-  gap in the current rules, and it is why "no synthetic probe of the business endpoint from outside"
-  below is not a nice-to-have.
+Both halves of all four ratios now carry `route="POST /api/checkout"`. A `checkout:business_rate5m`
+rule records the business route on its own, and `CheckoutNoBusinessTraffic` fires on no business
+traffic *while the pods are still reporting* — the conjunction being what separates an edge outage
+from a dead scrape, so the latter pages once rather than twice.
 
-The fix is one matcher — `route="POST /api/checkout"` on both halves of each ratio, matching the latency
-rule — plus a traffic-level alert on the business route so that "the checkout route stopped receiving
-requests" is a condition somebody hears about. Both belong in `slo-rules.yaml`, which this document is
-not permitted to edit.
+### 2. The aggregate alerts had no minimum-traffic guard — fixed, and it had to ship with the first
 
-### 2. The aggregate alerts have no minimum-traffic guard, and the digest alert does
+`clamp_min(…, 1e-9)` protects against *zero*, not against *tiny*. One request in five minutes is a
+rate of 0.0033 — far above the clamp — so one 5xx in a quiet window is a 100% ratio, and
+`CheckoutErrorRateHigh` plus both burn alerts would page for it.
 
-`CheckoutDigestFailing` requires more than 0.2 req/s on the digest before it will fire, with a comment
-explaining that a single failed request on a nearly idle digest must not page anyone. The same reasoning
-applies to `CheckoutErrorRateHigh` and both burn-rate alerts, and none of them has the guard.
+This is the part worth remembering: **finding 1 was accidentally masking finding 2.** The probe floor
+kept the denominator at a few req/s, so a single 5xx read as ~0.3% and nothing fired. That was an
+accident of the defect, not a design — which means route-scoping the denominators *removed the thing
+that was protecting the alerts*, and shipping fix 1 alone would have traded a blind SLI for a pager
+that goes off every quiet night. All three aggregate alerts now carry
+`checkout:business_rate5m > 0.05` as a conjunction.
 
-`clamp_min(…, 1e-9)` does not help: one request in five minutes is a rate of 0.0033, far above the clamp,
-so one 5xx in a quiet window is a 100% error ratio. On an idle service `checkout:error_ratio5m` would sit
-at 1.0 for five minutes and page; `error_ratio1h` would be 1.0 too, taking both burn alerts with it.
-
-In practice weakness 1 currently masks weakness 2 — the probe floor keeps the denominator at a few
-req/s, so a single 5xx reads as ~0.3% and nothing fires. That is an accident, not a design, and fixing 1
-correctly (route-scoping the ratios) **removes the thing that was protecting 2**. The two fixes have to
-ship together: route-scope the denominators *and* add an `and on () (checkout:request_rate5m > …)`-style
-conjunction, or a staging-appropriate floor, to the aggregate alerts.
+`CheckoutDigestFailing` already had such a guard (`> 0.2` req/s per digest), which is part of why the
+omission on the aggregates looked like an oversight rather than a decision.
 
 ### 3. `checkout:error_ratio5m_by_digest` has no series for a healthy digest
 
@@ -1299,13 +1297,22 @@ and doubles when it ends. A `metricRelabelConfigs` drop of the `service` label, 
 `VMPodScrape` instead of two Services, would resolve it; both need verifying against a running cluster
 before being called a fix.
 
-### 5. A panicking handler produces no series at all
+### 5. A panicking handler produced no series at all — fixed
 
-Covered under [Sentry](#sentry-for-app-errors-and-where-the-boundary-sits). `observe()` runs after
-`next.ServeHTTP` with no `defer`, so a panic skips it entirely: no 5xx, no latency sample, no count. The
-request is invisible to every rule in this file, and the only evidence is a stack trace in a container
-log nothing aggregates plus an ALB-generated 502 nothing scrapes. A `defer`/`recover` in `instrument`
-that observes a `5xx` before re-raising or writing 500 is the fix, and it is a change to `app/main.go`.
+`observe()` ran after `next.ServeHTTP` with no `defer`, so a panic skipped it entirely: no 5xx, no
+latency sample, no count. `net/http` recovers at the connection level and closes, so the request was
+invisible to every rule in this file, to the canary analysis and to the budget alerts — the only
+evidence being a stack trace in a container log nothing aggregates and an ALB-generated 502 nothing
+scrapes. For an availability SLI, the one failure it must never miss is the one where the process
+broke.
+
+Observation now runs in a `defer` in `instrument` that recovers, logs with a stack, and writes a 500.
+It recovers rather than re-panicking, deliberately: letting the panic reach `net/http` drops the
+connection, so a client posting a payment gets a transport error instead of a status it can reason
+about, and the ALB turns it into a 502 carrying no route label. The recorder tracks whether the
+response was committed, so a 500 is never written over a response the handler had already begun. See
+also [Sentry](#sentry-for-app-errors-and-where-the-boundary-sits) — the recover block is the natural
+first capture point.
 
 ### 6. Smaller notes
 
@@ -1342,7 +1349,7 @@ discover.
   pull. Edge cache status, request volume at the edge, WAF block counts and the rate limiter's
   mitigations (300 requests per 60 s, `tf/modules/edge`) exist only in Cloudflare's own Security Events.
   So a merchant blocked at the edge never appears in the SLO, and an edge-side outage is the invisible
-  case in [weakness 1](#known-weaknesses-in-the-rules-as-authored).
+  case in [weakness 1](#defects-found-reading-the-rules).
 - **No ALB or ingress metrics.** No CloudWatch exporter, and ALB access logs are not enabled (the
   guardrails log bucket is sized for them — "and, later, load balancer logs"). This is why SLO2 is
   measured at the service rather than at the ingress as the brief asks, and it means ALB-generated 5xx —
@@ -1360,7 +1367,7 @@ discover.
 - **No synthetic probe of the business endpoint.** `healthgate.sh` runs only during a deploy, from a
   GitHub runner, and probes `GET /healthz` — not `POST /api/checkout`. So there is no continuous
   black-box check from outside the cluster, and in combination with
-  [weakness 1](#known-weaknesses-in-the-rules-as-authored) that is the gap that lets an edge outage pass
+  [weakness 1](#defects-found-reading-the-rules) that is the gap that lets an edge outage pass
   unnoticed. A scheduled workflow, or a Cloudflare Worker cron, posting a synthetic checkout and
   exporting the result is the smallest thing that closes it.
 - **No saturation metric from the service.** No in-flight gauge, no queue depth. `http_requests_in_flight`
@@ -1396,7 +1403,13 @@ chart, and `scripts/check-yaml.py` parses every YAML file in the repository with
 detection — so `slo-rules.yaml` is parsed, but as YAML. **No gate in this repository has an opinion about
 the PromQL inside it.** Adding the render is one line in the existing `render the overlays` step.
 
-**2. `promtool check rules` — the parser gate**
+**2. `promtool check rules` — the parser gate, and this one is now wired**
+
+> Steps 1 and 2 below are no longer a manual recipe: `validate.yml` renders the platform
+> kustomizations, lifts the `VMRule`'s `.spec` and runs `promtool check rules` over it on every pull
+> request, with `promtool` pinned by version and verified against the checksum Prometheus publishes.
+> The commands are kept here because they are what to run locally before pushing, and because step 3
+> — the one that would catch a wrong expression — is still unwired.
 
 A `VMRule` is not a Prometheus rule file, but it contains one: `.spec` has exactly the shape
 `promtool` expects under a top-level `groups:` key.
@@ -1463,7 +1476,7 @@ For the README's Mock & Non-Execution Register.
 | What | State | What would ship next |
 | --- | --- | --- |
 | **Grafana dashboards** | specified as panels-with-queries in `dashboards.md`; no dashboard JSON and no provisioning ConfigMap exists, so Grafana arrives with the chart's upstream dashboards only | one `ConfigMap` per dashboard in `gitops/platform/observability`, labelled `grafana_dashboard: "1"` for the chart's sidecar, transcribed from the queries in `dashboards.md` |
-| **SLO rules never evaluated** | authored and rendered; no PromQL parser has read them, no alert has been tested against a series feed, and no label used in a query has been checked against a real scrape | `promtool check rules` over `.spec` and `promtool test rules` with a synthetic feed, as blocking jobs in `validate.yml`; plus the render of `gitops/platform/observability`, which CI currently skips |
+| **SLO rules: parsed in CI, still not evaluated** | `validate.yml` now renders `gitops/platform/observability`, lifts the `VMRule`'s `.spec` into a Prometheus rule file and runs `promtool check rules` over it as a blocking gate — so the expressions are syntax- and type-checked on every pull request. What is still unrun is `promtool test rules`, the pass that catches a *wrong* expression rather than an invalid one, and nothing has checked a query's labels against a real scrape | rule unit tests with a synthetic series feed — which is the gate that would have caught the denominator defect above offline, instead of a careful read of `app/main.go` |
 | **Availability SLI not route-scoped** | `checkout:error_ratio*` divides 5xx by *all* namespace traffic, probes and scrapes included — ≈3.2 req/s of permanent 2xx in production. The latency rule is route-scoped; the ratios are not. A total failure of `POST /api/checkout` reads as ~25%, and an edge-side outage fires nothing at all | `route="POST /api/checkout"` on both halves of each ratio, plus a traffic-level alert on the business route — and a minimum-traffic conjunction on the aggregate alerts in the same change, because the probe floor is currently what stops one 5xx in a quiet window from paging |
 | **Absolute request rates doubled** | the `VMServiceScrape` selector matches both the stable and canary Services, both expose `metrics`, and Rollouts points both at the same ReplicaSet in steady state — so every pod is scraped twice and `checkout:request_rate5m` reads 2×. Ratios and quantiles are unaffected; a traffic graph halves when a rollout starts | drop the `service` label with `metricRelabelConfigs`, or scrape pods directly with a `VMPodScrape`; verify against a running cluster before calling either a fix |
 | **Panics are unmeasured** | `observe()` runs after `next.ServeHTTP` with no `defer`, so a panicking request produces no counter, no latency sample and no 5xx — invisible to every SLO rule | a `defer`/`recover` in `instrument` that observes a `5xx` and writes a 500, which also becomes the first Sentry capture point |
