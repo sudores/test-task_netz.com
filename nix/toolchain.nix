@@ -39,9 +39,17 @@
 #       check print the versions it provides, so a disagreement is explainable
 #       in one command rather than being a mystery. docs/nix.md says so too.
 #
-# Not evaluated. Every `hash = lib.fakeHash` below is a placeholder that a
-# first evaluation must replace with the hash nix prints; the one real hash is
-# crane's on Linux, which this repository already verifies in CI.
+# Still not evaluated here, but no longer placeheld: every checksum below is
+# the hex sha256 from the publisher's own checksum file, read at the version
+# this repository pins. They are not hashes a build printed -- a hash from a
+# build proves only what was downloaded, while these say what the publisher
+# says the artifact is. Crane's Linux checksum is the strongest of them,
+# because CI re-verifies that exact value on every run; it was cross-checked
+# against the release's checksums.txt and matched.
+#
+# What a first evaluation can still fail on is layout, not identity: the
+# sourceRoot and installPhase assumptions about each archive. Those fail loudly
+# at unpack or install and cannot install the wrong thing quietly.
 # ---------------------------------------------------------------------------
 {
   pkgs,
@@ -92,9 +100,25 @@ let
   # a developer `tofu fmt` while the gate ran `terraform fmt` would reintroduce
   # the disagreement this flake exists to remove.
   # -------------------------------------------------------------------------
-  terraformPlatform = forThisSystem "terraform" {
-    x86_64-linux = "linux_amd64";
-    aarch64-darwin = "darwin_arm64";
+  # Platform *and* checksum, from one lookup. They were two before, with a
+  # single `hash` literal shared by both platforms -- which cannot be right for
+  # more than one of them, because the URL below varies by platform. The pair
+  # is kept together so the next person to add a platform cannot add the URL
+  # and forget the checksum.
+  #
+  # Values are the hex sha256 from HashiCorp's own
+  # terraform_1.11.4_SHA256SUMS, written in hex rather than converted to SRI
+  # for exactly one reason: in this form a reviewer can grep the published
+  # checksum file for the string in front of them. Nix accepts either.
+  terraformArtifact = forThisSystem "terraform" {
+    x86_64-linux = {
+      platform = "linux_amd64";
+      sha256 = "1ce994251c00281d6845f0f268637ba50c0005657eb3cf096b92f753b42ef4dc";
+    };
+    aarch64-darwin = {
+      platform = "darwin_arm64";
+      sha256 = "867e0808fa971217043e25b7a792b10720c79b1546f8a68479b74f138be73e18";
+    };
   };
 
   terraform = pkgs.stdenvNoCC.mkDerivation {
@@ -102,12 +126,8 @@ let
     version = versions.terraform;
 
     src = pkgs.fetchurl {
-      url = "https://releases.hashicorp.com/terraform/${versions.terraform}/terraform_${versions.terraform}_${terraformPlatform}.zip";
-      # PLACEHOLDER -- not computed, and deliberately not guessed. The first
-      # `nix build .#terraform` fails with the hash it actually got; paste that
-      # here. A plausible-looking invented hash would be worse than this: it
-      # would be a false claim that the artifact had been verified.
-      hash = lib.fakeHash;
+      url = "https://releases.hashicorp.com/terraform/${versions.terraform}/terraform_${versions.terraform}_${terraformArtifact.platform}.zip";
+      inherit (terraformArtifact) sha256;
     };
 
     nativeBuildInputs = [ pkgs.unzip ];
@@ -155,9 +175,18 @@ let
   # at all. A shell that linted with a different release would either pass code
   # the gate rejects or refuse to start.
   # -------------------------------------------------------------------------
-  golangciPlatform = forThisSystem "golangci-lint" {
-    x86_64-linux = "linux-amd64";
-    aarch64-darwin = "darwin-arm64";
+  # Platform and checksum together, for the reason given above terraform.
+  # Values are the hex sha256 from that release's own
+  # golangci-lint-2.15.0-checksums.txt.
+  golangciArtifact = forThisSystem "golangci-lint" {
+    x86_64-linux = {
+      platform = "linux-amd64";
+      sha256 = "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea";
+    };
+    aarch64-darwin = {
+      platform = "darwin-arm64";
+      sha256 = "d1e409481a8ca846c4bc97e781eb5cb1bd5c23353a0b3977a1cbda1b1b6447d5";
+    };
   };
 
   golangciLint = pkgs.stdenvNoCC.mkDerivation rec {
@@ -165,9 +194,8 @@ let
     version = versions.golangciLint;
 
     src = pkgs.fetchurl {
-      url = "https://github.com/golangci/golangci-lint/releases/download/v${version}/golangci-lint-${version}-${golangciPlatform}.tar.gz";
-      # PLACEHOLDER -- see the note on terraform's hash.
-      hash = lib.fakeHash;
+      url = "https://github.com/golangci/golangci-lint/releases/download/v${version}/golangci-lint-${version}-${golangciArtifact.platform}.tar.gz";
+      inherit (golangciArtifact) sha256;
     };
 
     # The archive is expected to hold a single `golangci-lint-<version>-<plat>`
@@ -224,14 +252,14 @@ let
     };
     aarch64-darwin = {
       file = "go-containerregistry_Darwin_arm64.tar.gz";
-      # PLACEHOLDER -- CI is linux/amd64 only, so this repository contains no
-      # checksum for the darwin artifact and none is invented here. First
-      # `nix build .#crane` on an aarch64-darwin machine prints the real one;
-      # it should be cross-checked against the release's checksums.txt before
-      # it is committed, because a hash a build printed only proves what was
-      # downloaded, not that it was the right thing.
+      # From that release's published checksums.txt, not from a build. CI never
+      # downloads this artifact -- it is linux/amd64 only -- so unlike the
+      # Linux checksum above, nothing in the pipeline re-verifies this one on
+      # every run. The Linux value in versions.nix was confirmed against the
+      # same file and matched, which is the evidence that the file and the
+      # repository agree.
       hashAttrs = {
-        hash = lib.fakeHash;
+        sha256 = "2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb";
       };
     };
   };

@@ -8,4 +8,4 @@ module github.com/zenith-ai/checkout-platform/app
 // There is no `require` block and no go.sum, because the dependency graph is
 // empty on purpose (see main.go). That is the strongest supply-chain statement
 // this service can make: there is no third-party code in the artifact.
-go 1.26.0
+go 1.26.11

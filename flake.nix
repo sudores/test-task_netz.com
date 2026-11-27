@@ -29,12 +29,24 @@
 #     .github/workflows/, which is the authority. This provides the binaries
 #     those gates use, and nothing else.
 #
-# Honest status, because it is the whole point of the register in README: this
-# flake has never been evaluated. No `nix` command has been run in the
-# environment it was written in, by explicit constraint. The nixpkgs revision
-# is a marked placeholder, two of the three release-artifact hashes are
-# lib.fakeHash, and flake.lock does not exist. docs/nix.md lists every one of
-# those and the exact command that resolves it.
+# Honest status, because it is the whole point of the register in README: no
+# `nix` command has been run against this flake, by explicit constraint. What
+# that does and does not leave open is worth being precise about.
+#
+# Resolved, and resolved from sources rather than from a build: the nixpkgs
+# revision (chosen by reading the Go derivation at that revision), and the
+# sha256 of every release artifact fetched below (from each publisher's own
+# checksum file, at the version this repository pins).
+#
+# Genuinely open: flake.lock does not exist, because writing it requires
+# evaluating the flake. Until it does, the nixpkgs input is pinned by revision
+# but its narHash is unrecorded, so this is not yet the reproducibility
+# guarantee a locked flake gives -- it is an immutable pointer without a
+# receipt. `nix flake lock` closes it and is the first thing to run.
+#
+# Also unverified, and failing loudly rather than quietly if wrong: that each
+# archive has the internal layout the derivations assume. docs/nix.md lists
+# both of these and what resolves them.
 # ---------------------------------------------------------------------------
 {
   description = "Developer shell pinned to the toolchain versions this repository's CI gates run";
@@ -48,15 +60,26 @@
     # is immutable, and flake.lock records its narHash, so the shell two people
     # get is the same shell.
     #
-    # The revision below is a PLACEHOLDER. It was not resolved, because
-    # resolving it means a network fetch of nixpkgs metadata and that was
-    # forbidden in the environment this was written in. A plausible-looking
-    # 40-hex string here would be a fabrication: it would either not exist or,
-    # worse, exist and be something nobody chose. See docs/nix.md for how to
-    # pick one deliberately: it has to be a revision carrying the exact Go
-    # patch release app/go.mod pins, because that is the one nixpkgs-provided
-    # version this flake asserts and refuses to approximate.
-    nixpkgs.url = "github:NixOS/nixpkgs/PLACEHOLDER-NIXPKGS-REVISION"; # PLACEHOLDER
+    # This revision was not picked for being recent. It was picked because its
+    # go_1_26 is 1.26.11, which is the patch app/go.mod declares -- and that is
+    # the one nixpkgs-provided version this flake asserts rather than
+    # approximates, because gofmt's output is a function of the toolchain that
+    # produced it and gofmt is a gate.
+    #
+    # Verified before being written here, by reading
+    # pkgs/development/compilers/go/1.26.nix at this exact revision: version =
+    # "1.26.11". Not inferred from a channel name, which is a moving pointer of
+    # the same kind as a floating action tag.
+    #
+    # The coupling runs the other way too, and it is the reason this shell
+    # exists: nixpkgs only ever carries the newest patch of a Go minor series,
+    # so bumping this revision can change the Go version out from under the
+    # assertion. When that happens the shell refuses to open and names both
+    # numbers. The fix is to move app/go.mod and app/Dockerfile's builder digest
+    # to the same patch in the same commit -- which is the honest cost of
+    # "the shell runs what CI runs" and is cheaper than discovering it from a
+    # gofmt diff on an unrelated pull request.
+    nixpkgs.url = "github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f"; # go_1_26 = 1.26.11
   };
 
   outputs =

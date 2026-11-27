@@ -9,13 +9,16 @@ golangci-lint release adds checks. A developer whose package manager gave them T
 reformat a file their editor shows as clean, push it, and watch `terraform fmt -check` fail on a
 diff they cannot reproduce. The twenty minutes that follow are spent believing the gate is broken.
 
-**This flake has never been evaluated.** No `nix` command has been run in the environment it was
-written in, by explicit constraint — the same constraint that applies to Terraform, Docker and Go
-everywhere else in this repository (README's [Mock & Non-Execution
-Register](../README.md#mock--non-execution-register)). It is authored code, reviewed as code. The
-nixpkgs revision is a marked placeholder, two release-artifact hashes are `lib.fakeHash`, and
-`flake.lock` does not exist yet. Every one of those is listed below with the command that resolves
-it.
+**This flake has never been evaluated.** No `nix` command has been run against it, by explicit
+constraint — the same one that applies to Terraform, Docker and Go everywhere else in this
+repository (README's [Mock & Non-Execution
+Register](../README.md#mock--non-execution-register)). It is authored code, reviewed as code.
+
+What that leaves open is narrower than it was. The nixpkgs revision and every release-artifact
+checksum are **resolved**, and resolved from sources rather than from a build: the revision was
+chosen by reading the Go derivation at that revision, and each checksum comes from the publisher's
+own checksum file at the version this repository pins. What remains open is `flake.lock`, which
+cannot be written without evaluating, and the internal layout of each archive. Both are below.
 
 ## Entering it
 
@@ -174,16 +177,17 @@ tells CI when the flake stops evaluating.
 
 ## Placeholders a first evaluation has to fill
 
-Everything unverifiable is marked in the source and listed here. Nothing below was guessed; a
-hash that looks real would be a claim that an artifact had been verified when it had not.
+Nothing here was guessed. A checksum that looks real would be a claim that an artifact had been
+verified when it had not, so each one below is either read from a publisher's checksum file (and
+says which) or still marked open.
 
-| Placeholder | Where | How to resolve |
+| Item | Where | State |
 | --- | --- | --- |
-| nixpkgs revision | `flake.nix`, `inputs.nixpkgs.url`, marked `# PLACEHOLDER` | Pick a revision that carries the exact Go patch `app/go.mod` pins — that is the one nixpkgs version this flake asserts. Browse <https://status.nixos.org> for a channel's current revision, confirm with `nix eval --raw github:NixOS/nixpkgs/<rev>#go_1_26.version`, then put the revision in the URL and run `nix flake lock`. |
+| nixpkgs revision | `flake.nix`, `inputs.nixpkgs.url` | **Resolved**: `2786a2a72088ecf32aea5b3ec52099e6a7cff78f`. Chosen for its Go, not its date — `pkgs/development/compilers/go/1.26.nix` at that revision reads `version = "1.26.11"`, which is what `app/go.mod` declares and what the builder digest in `app/Dockerfile` contains. Read at the revision rather than inferred from a channel name, which is a moving pointer. Re-confirm with `nix eval --raw github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f#go_1_26.version`. |
 | `flake.lock` | does not exist | `nix flake lock` creates it; commit it. It records the input's `narHash`, which is what makes two people's shells the same shell. |
-| `terraform` artifact hash | `nix/toolchain.nix`, `hash = lib.fakeHash` | `nix build .#terraform` fails with `hash mismatch … got: sha256-…`; paste the `got` value. Cross-check against the `terraform_1.11.4_SHA256SUMS` file HashiCorp publishes next to the release before committing it — a hash a build printed proves only what was downloaded, not that it was the right thing. |
-| `golangci-lint` artifact hash | same | `nix build .#golangci-lint`, same procedure; the release's `checksums.txt` is the cross-check. |
-| `crane` artifact hash, **aarch64-darwin only** | same | `nix build .#crane` on an Apple Silicon machine. The Linux hash is real and needs nothing: it is read out of `.github/actions/ecr-session/action.yml`, where CI verifies it on every run. CI is `linux/amd64` only, so this repository contains no darwin checksum to read. |
+| `terraform` checksums | `nix/toolchain.nix`, `terraformArtifact` | **Resolved** for both platforms, from HashiCorp's `terraform_1.11.4_SHA256SUMS`. Kept as hex rather than SRI so the string in the file is the string in the published checksum file and cross-checking is a `grep`. |
+| `golangci-lint` checksums | same, `golangciArtifact` | **Resolved** for both platforms, from that release's `golangci-lint-2.15.0-checksums.txt`. |
+| `crane` checksums | same, `craneAsset` | **Resolved** for both platforms, from the release's `checksums.txt`. The Linux value is the strongest checksum in this file: it is also in `.github/actions/ecr-session/action.yml` and CI re-verifies it on every run — and the published file matched that pin exactly, which is the evidence the two agree. Nothing re-verifies the darwin value, since CI is `linux/amd64` only. |
 | archive layout assumptions | `nix/toolchain.nix`, `sourceRoot` and each `installPhase` | Unverified: the terraform zip is assumed flat, the golangci-lint tarball is assumed to hold one top-level directory, the crane tarball is assumed flat. A wrong assumption fails the unpack or the install loudly — it cannot install the wrong binary silently, which is the property that matters when the claim cannot be checked. |
 | dynamic linking assumption | `nix/toolchain.nix`, the comment on terraform's `installPhase` | These are assumed to be statically linked pure-Go binaries, so no `autoPatchelfHook`. If a release ever links against libc the symptom on Linux is `terraform: no such file or directory` on a binary that plainly exists, and the fix is to add the hook. |
 | Trivy's version | not a placeholder — genuinely unknown | `gh api repos/aquasecurity/trivy-action/contents/action.yaml?ref=ed142fd0673e97e23eac54620cfb913e5ce36c25 --jq '.content' \| base64 -d \| grep -i version`. Whatever that says is the version CI scans with; until somebody looks, the shell's `trivy` is a different scanner from the gate's and the finding sets can differ. The same applies to `cosign` via `sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab`. |
@@ -221,16 +225,34 @@ These belong in README's Mock & Non-Execution Register; they are reproduced here
 is self-contained.
 
 - **The flake was never evaluated.** No `nix develop`, `nix build`, `nix flake check` or `nix flake
-  lock` has been run. `flake.lock` does not exist, so the nixpkgs input is unpinned in the only way
-  that finally counts.
-- **nixpkgs revision is a `PLACEHOLDER`**, not a real revision, because resolving one needs a
-  network fetch that was forbidden.
-- **Two of three release-artifact hashes are `lib.fakeHash`**: terraform (both platforms),
-  golangci-lint (both platforms), crane (darwin only). crane on Linux is real — read from
-  `.github/actions/ecr-session/action.yml`, where CI verifies it on every run.
-- **Terraform, Go and golangci-lint version parity is assumed, not verified.** The versions are
-  derived from CI's own files, so the *numbers* are right; that the resulting derivations produce
-  those binaries is what nobody has run yet.
+  lock` has been run. **`flake.lock` does not exist**, which is the one gap that still matters: the
+  nixpkgs input is pinned by an immutable revision, but without the lock file its `narHash` is
+  unrecorded, so this is an immutable pointer without a receipt rather than the reproducibility a
+  locked flake gives. `nix flake lock` closes it and is the first thing to run.
+- **The nixpkgs revision and every artifact checksum are resolved, from sources rather than from a
+  build.** The revision (`2786a2a…`) was chosen by reading `pkgs/development/compilers/go/1.26.nix`
+  at that revision and confirming `version = "1.26.11"`. Each `sha256` is the hex value in the
+  publisher's own checksum file at the pinned version — HashiCorp's `SHA256SUMS`, golangci-lint's
+  and go-containerregistry's `checksums.txt`. None was taken from a build, because a hash a build
+  printed proves only what was downloaded.
+- **Crane's Linux checksum is the one independently corroborated value.** The published
+  `checksums.txt` matched the sha256 already pinned in `.github/actions/ecr-session/action.yml`,
+  which CI re-verifies on every run. Nothing re-verifies the darwin value: CI is `linux/amd64` only.
+- **Terraform, Go and golangci-lint version parity is derived, not executed.** The version
+  *numbers* come from CI's own files and the *checksums* from the publishers, so both are right;
+  what nobody has run is the evaluation that proves the derivations produce those binaries. The
+  parity check (`nix flake check`) exists precisely to answer that, by running each binary and
+  comparing its own `--version` output.
+- **Archive layout is assumed.** `sourceRoot` and each `installPhase` assume the terraform zip is
+  flat, the golangci-lint tarball holds one top-level directory and the crane tarball is flat. A
+  wrong assumption fails the unpack or the install loudly; it cannot install the wrong binary
+  quietly, which is the property that matters when the claim is unchecked.
+- **Go is the one version this flake refuses to approximate, and the coupling runs both ways.**
+  nixpkgs carries only the newest patch of a Go minor series, so moving the nixpkgs revision can
+  move Go out from under the assertion — at which point the shell refuses to open and names both
+  numbers. Resolving it means moving `app/go.mod` and `app/Dockerfile`'s builder digest to the same
+  patch in the same commit. That is the honest cost of "the shell runs what CI runs", and it is
+  cheaper than meeting it as a gofmt diff on an unrelated pull request.
 - **Trivy and cosign cannot be version-matched from this repository at all**, because the version
   each runs is chosen inside a pinned third-party action.
 - **`helm`, `shellcheck`, `python3`, `jq`, `yq`, `gh`, `git` and `curl` are matched to nothing**:
