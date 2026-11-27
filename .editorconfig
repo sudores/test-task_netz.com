@@ -1,3 +1,8 @@
+# Editor defaults, kept deliberately narrow: this file must never disagree with
+# the formatter that actually gates a file in CI. Where a canonical formatter
+# exists -- gofmt, terraform fmt, PEP 8 -- the section below states what that
+# formatter already produces, so an editor saving a file cannot introduce a diff
+# that validate.yml then rejects.
 root = true
 
 [*]
@@ -8,11 +13,37 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
-[*.{tf,tfvars,hcl}]
+# gofmt indents with tabs and *aligns* with spaces, and it computes that
+# alignment at a tab width of 8. Inheriting indent_size = 2 from [*] is what
+# breaks Go here: an editor that reads indent_size as the tab width renders and
+# re-indents gofmt's output at the wrong column, so saving a file produces a
+# diff `gofmt -l` then fails on. tab_width is set explicitly for that reason.
+[*.{go,mod,sum,work}]
+indent_style = tab
+tab_width = 8
+indent_size = unset
+
+# terraform fmt: two spaces, and it is a gate in CI.
+[*.{tf,hcl}]
+indent_style = space
 indent_size = 2
 
-[*.go]
-indent_style = tab
+# PEP 8, which is what scripts/check-yaml.py is written to.
+[*.py]
+indent_size = 4
 
-[Makefile]
-indent_style = tab
+# Markdown uses two trailing spaces as a hard line break, so trimming trailing
+# whitespace silently rewrites the rendered document. Prose is not formatted by
+# a gate here, so the editor should leave it alone.
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+[*.sh]
+indent_size = 2
+
+# No [Makefile] section: this repository has no Makefile and is not getting one
+# (Terraform runs in CI only -- see README, Key Decisions). A section for a file
+# type the design excludes would advertise an entrypoint that does not exist.
