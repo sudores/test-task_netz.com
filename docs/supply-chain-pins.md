@@ -69,8 +69,38 @@ and v21 are both majors: `az_count`/`intra_subnets` on one, `kubernetes_version`
 | --- | --- | --- |
 | `argo-cd` (argoproj) | `10.20.0` | exact, in `modules/gitops`. The one component that cannot self-manage, since it manages everything else |
 
-Add-on charts referenced by `charts/platform/values.yaml` are not pinned yet — they land with the
-GitOps manifests. See *Still open* below.
+Every other chart is an ArgoCD Application, pinned in `charts/platform/values.yaml`. On a chart
+source, `targetRevision` *is* the chart version, so these are the pins:
+
+| Chart | Version | Repository |
+| --- | --- | --- |
+| `gatekeeper` | `3.23.1` | `https://open-policy-agent.github.io/gatekeeper/charts` |
+| `ratify` | `1.4.9` | `ghcr.io/ratify-project/ratify-chart` (OCI) |
+| `external-secrets` | `2.15.0` | `https://charts.external-secrets.io` |
+| `argo-rollouts` | `2.43.12` | `https://argoproj.github.io/argo-helm` |
+| `trivy-operator` | `0.38.1` | `https://aquasecurity.github.io/helm-charts` |
+| `victoria-metrics-k8s-stack` | `0.99.1` | `https://victoriametrics.github.io/helm-charts` |
+| `opentelemetry-collector` | `0.183.2` | `https://open-telemetry.github.io/opentelemetry-helm-charts` |
+
+Resolved from each repository's own `index.yaml`, which is authoritative for chart versions in a way
+a GitHub release tag is not — several of these projects version the chart independently of the
+application:
+
+```bash
+curl -s https://charts.external-secrets.io/index.yaml \
+  | yq '.entries.external-secrets[].version' | head
+```
+
+Pre-release versions were excluded, and the latest stable taken. Each is also listed in the
+AppProject's `sourceRepos`, so an Application pointing at an unlisted repository fails to sync —
+adding a chart means adding its publisher deliberately.
+
+**One exception, and it is a real one.** The `ratify` chart version could not be verified against a
+chart index: it is published only to an OCI registry, and anonymous tag listing on
+`ghcr.io/ratify-project/ratify-chart` was refused. `1.4.9` is the project's latest GitHub **release**
+tag, and this project publishes chart and application under the same version — which is an inference,
+not a verification. Confirm with `helm show chart oci://ghcr.io/ratify-project/ratify-chart/ratify
+--version 1.4.9` before the first install.
 
 ## Platform versions
 
@@ -185,8 +215,13 @@ The service image itself is never referenced by tag anywhere that matters: the G
 
 Not yet written, so not yet pinned. Listed here so the gap is visible rather than discovered:
 
-- **Add-on charts** — Gatekeeper, Ratify, External Secrets, Argo Rollouts, trivy-operator,
-  VictoriaMetrics: chart version plus OCI digest where the registry provides one.
+- **Add-on chart digests.** The charts are pinned by version, which trusts each repository to keep a
+  published version immutable — the same trust the Terraform registry gets, and the same reason
+  `.terraform.lock.hcl` matters. ArgoCD has no chart-digest equivalent to a Terraform lock file; the
+  closest real control is to mirror the charts into our own OCI registry and pin digests there.
+- **Add-on container images.** Each chart references its own images by tag, not digest, so the
+  digest-only admission constraint is scoped to the `checkout` namespace. The reasoning and the
+  compensating controls are in `policy/README.md` — this is the largest remaining supply-chain gap.
 - **The Terraform runner image** in `terraform.yml`, by digest.
 - **`.terraform.lock.hcl`**, as above: the one pin that cannot be written by hand.
 

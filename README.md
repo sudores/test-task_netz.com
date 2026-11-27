@@ -22,6 +22,9 @@ stack — so staging mirrors production by construction rather than by review di
 | `tf/modules/` | nine modules, each owning resources behind a narrow typed interface |
 | `tf/s3_state/` | one-time bootstrap of an account's state bucket — a root, not a module, because it exists to break a cycle; the only Terraform a human runs |
 | `charts/platform/` | the single ArgoCD chart: AppProject + root Application + add-ons + ApplicationSet |
+| `gitops/platform/` | what ArgoCD deploys that is ours rather than upstream: namespaces and their Pod Security labels, the Ratify trust policy, the SLO rules |
+| `gitops/apps/checkout/` | the workload. `base/` is identical everywhere; `overlays/{staging,prod}/` holds the digest the pipeline writes, the hostnames and the replica count |
+| `policy/` | Gatekeeper constraint templates and constraints — digest-only images, allowed registries, signatures, resources, ownership labels |
 | `docs/decisions/` | decision records for the choices worth challenging |
 | `app/` | the checkout service: `/healthz`, `/readyz`, `/version`, `/metrics`, `/api/checkout`. Standard library only, digest-pinned Dockerfile |
 | `.github/workflows/` | `ci.yml` (main and tags only), `deploy.yml` (per-environment, called twice), `validate.yml` (every check, on pull requests and main), `commit-signatures.yml`, `rollback.yml` |
@@ -333,9 +336,14 @@ What has actually been checked, and how — since nothing has been run:
   in `validate.yml`, so the promise in `docs/supply-chain-pins.md` is machine-enforced rather than
   aspirational.
 - **Cross-reference check.** Every `scripts/*.sh`, every local composite action and every reusable
-  workflow referenced from `.github/` resolves to a file that exists. The remaining forward
-  references all point at `gitops/`, and they are listed under
-  [What is not built yet](#what-is-not-built-yet).
+  workflow referenced from `.github/` resolves to a file that exists, and every `path` in the
+  platform chart's `apps` list resolves to a directory with a `kustomization.yaml`.
+- **Strict YAML parse.** `scripts/check-yaml.py` parses every YAML file in the repository and
+  **refuses duplicate keys**, because YAML's last-one-wins rule is silent. It found one while the
+  chart was being written — a second `webhook:` block that discarded the first — and it now runs as
+  a blocking job in `validate.yml`.
+- **Rendered, not just parsed.** The chart and both overlays were rendered locally (see the register
+  below), which is what caught the kustomize name-reference bug.
 
 Not yet verified, and it matters: `terraform fmt`, `terraform validate`, any `plan`, the acyclicity
 of the `default_tags` alias pattern ([0003](docs/decisions/0003-default-tags-via-alias.md)), and
@@ -366,6 +374,12 @@ Undisclosed mocks are worse than disclosed ones, so here is all of it.
 | **`.github/allowed-signers`** | holds `github-actions[bot]` and one `PLACEHOLDER` human login | the real platform team logins; an empty list fails the check closed rather than permitting everyone |
 | **CODEOWNERS teams** | `@zenith-ai/*` teams are placeholders and do not exist. GitHub **silently ignores** a CODEOWNERS entry naming a non-existent team, so these lines currently require nothing | create the teams; the ownership shape is what the file is for |
 | **Rulesets** | written as JSON, never applied — they are created by a human with admin through the API, deliberately not by a pipeline that would then be able to rewrite its own constraints | apply both, then confirm with `gh api .../rulesets/rule-suites` that they are actually blocking things |
+| **ALB reachable directly** | the ingress is internet-facing, so an attacker who learns the ALB hostname bypasses Cloudflare and therefore the WAF. This is the largest exposure in the design and it is not mitigated | accept traffic only from Cloudflare — their published ranges as `inbound-cidrs`, or a Cloudflare Tunnel so the origin has no public listener at all |
+| **Canary weights are replica-weighted** | there is no traffic router, so Rollouts implements a weight by replica count: with 3 replicas the finest canary is 33%, and in staging with 2 replicas the first step is 50%. The `setWeight` numbers are therefore approximate, and the Rollout says so | ALB weighted target groups, once it is confirmed that Auto Mode's built-in controller honours the action annotations Rollouts rewrites |
+| **VictoriaMetrics service address** | the canary analysis queries `vmsingle-observability.observability.svc`, derived from the Helm release name. Unverified against a running cluster | confirm on first install; a wrong address makes every AnalysisRun error rather than pass, which is the right failure direction |
+| **P95 measured at the service, not the ingress** | the brief specifies the ingress. ALB latency is in CloudWatch, not in VictoriaMetrics, so the SLO rule measures from the Go handler inwards and misses ALB queueing and TLS termination | a CloudWatch exporter, or ALB access logs into the metrics pipeline |
+| **ExternalSecret wired and unused** | the checkout service reads no secret yet, because Postgres is a stub. The `SecretStore` and `ExternalSecret` exist and will populate a Secret nothing mounts | mount it when there is a database to connect to |
+| **Ratify chart version inferred** | `1.4.9` is the project's latest GitHub release; the chart is OCI-only and anonymous tag listing was refused, so the chart version was not verified | `helm show chart oci://ghcr.io/ratify-project/ratify-chart/ratify --version 1.4.9` before the first install |
 | **`.golangci.yml` and `.zap/rules.tsv`** | written, never run, so the linter set and the ZAP tuning are unverified against a real run | first green pipeline settles both; the ZAP rules file deliberately contains no suppressions |
 
 ### Not executed in this environment
@@ -376,13 +390,27 @@ anywhere in this repository as if it had been:
 `terraform fmt` · `terraform validate` · `terraform plan` · `terraform apply` ·
 `terraform providers lock` · `go build` · `go test` · `golangci-lint` · `docker build` ·
 `docker run` · `curl /healthz` · `trivy image` · `trivy config` · `cosign sign` ·
-`zap-baseline` · CodeQL · `helm template` · `helm lint` · `kubectl apply` · ArgoCD sync
+`zap-baseline` · CodeQL · `helm lint` · `kubectl apply` · `argocd app sync` ·
+`kubectl argo rollouts` · `conftest`
 
-One exception, disclosed rather than buried: **`gofmt -e -l -w app/`** was run, on this repository's
-own Go files only. It is a formatter and a parser — it does not resolve a dependency, execute the
-program or reach the network — and it means the Go code is at least known to parse. Nothing else in
-the list above was run, and no output from any of it is reproduced anywhere in this repository as if
-it had been.
+Three exceptions, disclosed rather than buried, all of them local renderers reading this
+repository's own files with no network access and no third-party code execution:
+
+| Command | What it bought |
+| --- | --- |
+| `gofmt -e -l -w app/` | the Go parses and is formatted |
+| `helm template platform charts/platform` | the chart renders: 15 objects, the sync waves in the intended order, and the install-time ARNs reaching the service accounts through `tpl` |
+| `kubectl kustomize gitops/apps/checkout/overlays/{staging,prod}` | both overlays build: 10 objects each, the right hostnames, replica counts and secret paths |
+
+The last one **found a real bug that review would not have.** kustomize rewrites references to
+generated ConfigMaps using a built-in table of field paths, and that table does not include a
+Rollout — so the ConfigMap was created as `image-identity-5c29g567k4` while the Rollout still asked
+for `image-identity`, and the pods would have failed to start on the first deploy with "configmap not
+found". Fixed with an explicit `nameReference` configuration
+(`gitops/apps/checkout/base/kustomizeconfig/namereference.yaml`), which documents the trap.
+
+Nothing else in the list above was run, and no output from any of it is reproduced anywhere in this
+repository as if it had been.
 
 Consequences, stated plainly: the HCL is unverified by a parser, **Terraform formatting has
 certainly drifted**, the YAML is schema-unvalidated beyond parsing (every workflow and manifest was
@@ -404,15 +432,13 @@ running the thing.
 
 | Brief | Missing |
 | --- | --- |
-| Part 4 — GitOps promotion | every `gitops/` path the chart and the pipeline reference: `gitops/platform/{namespaces,gatekeeper,ratify,external-secrets,trivy-operator,argo-rollouts,observability}` and `gitops/apps/checkout/{base,overlays/{staging,prod}}` — including the Rollout, the AnalysisTemplate and the overlay files the pipeline writes to. Also `policy/` (Gatekeeper constraint templates + Ratify), and `.github/workflows/terraform.yml` |
+| Part 4 — GitOps promotion | `.github/workflows/terraform.yml` — plan on pull request, apply on merge. Everything else in Part 4 is built |
 | Part 5 — observability, security, cost | `dashboards.md`, `SECURITY.md`, `COST_NOTES.md`, `observability/` |
 | Part 6 — backups, DR, on-call | `ON-CALL.md` |
 | Optional | the six technical questions |
 
-The forward references are deliberate and are all in one direction: the pipeline and the chart name
-paths under `gitops/` that do not exist yet. Specifically, `scripts/app-fqdn.sh` reads the Ingress
-host from `gitops/apps/checkout/overlays/<env>/ingress.yaml`, `scripts/gitops-set-image.sh` patches
-that overlay's `kustomization.yaml`, and `deploy.yml` writes `known-good.json` beside it. Until those
-land, the pipeline is complete and the thing it deploys is not. Comments in the Terraform code
-likewise point at `SECURITY.md` and `COST_NOTES.md`. All of it is tracked here rather than left for
-a reviewer to trip over.
+One forward reference remains, and it is intentional: `known-good.json` does not exist in either
+overlay. It is written by the pipeline after a health gate passes, so seeding it would mean inventing
+a digest that was never deployed — and `scripts/rollback.sh` already handles its absence by saying
+there is nothing to roll back to. Comments in the Terraform code still point at `SECURITY.md` and
+`COST_NOTES.md`, which is tracked above rather than left for a reviewer to trip over.
