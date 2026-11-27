@@ -29,9 +29,6 @@ locals {
     "300000000003" = "staging"
   }
 
-  # PLACEHOLDER. Holds Terraform state for every environment; see tf/s3_state.
-  state_account = "100000000001"
-
   env  = local.accounts[data.aws_caller_identity.current.account_id]
   name = "${local.prefix}-${local.env}"
 
@@ -71,15 +68,15 @@ module "network" {
   name     = local.name
   vpc_cidr = { prod = "10.20.0.0/16", staging = "10.30.0.0/16" }[local.env]
 
-  # One NAT gateway for the whole VPC, in production too. The saving is real
-  # (roughly 90 USD a month at three zones, before cross-AZ data charges) and
-  # the exposure is narrower than it first looks: nothing in the serving path
-  # egresses through NAT. Inbound traffic arrives at a multi-zone ALB, and pods
-  # reach S3 and ECR through VPC endpoints. Losing the NAT zone degrades new
-  # pod starts and third-party callouts, not requests already being served.
-  # Revisit when an outbound dependency becomes load-bearing for checkout.
-  # Make it false in prod, and true in stage
-  single_nat_gateway = !(local.env == "prod")
+  # A NAT gateway per zone in production, one for the whole VPC in staging.
+  #
+  # The single gateway saves roughly 90 USD a month at three zones, before
+  # cross-AZ data charges -- and makes every private subnet depend on one zone
+  # staying healthy. In staging that is the right trade: the environment exists
+  # to be rebuilt. In production it is not, because the failure is correlated
+  # (every pod loses egress at once) and it arrives at the worst possible time,
+  # during the zone event you are already handling.
+  single_nat_gateway = local.env != "prod"
 
   flow_logs = local.env == "prod"
 
@@ -187,7 +184,6 @@ module "cicd_identity" {
   # setting in a web UI.
   env = local.env
 
-  state_account_id            = local.state_account
   registry_arn                = module.registry.repository_arn
   deploy_toggle_parameter_arn = module.guardrails.deploy_toggle_parameter_arn
 }

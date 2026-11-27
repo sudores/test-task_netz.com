@@ -38,12 +38,15 @@ The two channels are bound together in IAM rather than by convention:
 
 | Channel | What enforces it |
 | --- | --- |
-| State location (this file) | the per-env role may only touch `platform/<env>/*`, including the `.tflock` object |
-| Credentials (the OIDC role) | the state role's trust policy only accepts that environment's exec role |
+| State location (this file) | the bucket lives in that environment's own account, so another environment's credentials cannot reach it at all |
+| Credentials (the OIDC role) | the role exists only in its own account, and its trust policy pins the repository, the GitHub Environment and the workflow file |
 | State contents | a `terraform_data` tripwire in `modules/guardrails` keyed on the derived environment, with `prevent_destroy` |
 
 Cross-wire a backend file with the wrong credentials and the run fails at
-`init` on AssumeRole — before a single resource is read.
+`init` on AccessDenied — before a single resource is read. Note what is *not*
+in that table: no trust policy to write, no prefix condition to maintain. The
+binding is a property of where the bucket lives, which is the main reason for
+[0004](../../docs/decisions/0004-state-in-each-account.md).
 
 ## Never pass `-migrate-state` or `-force-copy`
 
@@ -54,5 +57,5 @@ key**. Neither flag appears anywhere in this repo and CI does not accept them.
 a state migration.
 
 The single legitimate exception is the one-time bootstrap described in
-`tf/s3_state/README.md`, performed by a human against the state account before
-CI exists.
+`tf/s3_state/README.md`, performed by a human against each account before CI
+exists.

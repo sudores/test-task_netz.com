@@ -26,11 +26,6 @@ locals {
     role => "${var.repository}/${path}@refs/heads/${var.default_branch}"
   }
 
-  # modules/tfstate names these roles zenith-tfstate-<env>. Reconstructed here
-  # because that module is applied by a different stack (tf/s3_state), so there
-  # is no output to reference -- and CI asserts the copies agree.
-  state_role_arn = "arn:aws:iam::${var.state_account_id}:role/zenith-tfstate-${var.env}"
-
   tags = merge(var.tags, { Component = "cicd-identity" })
 }
 
@@ -183,14 +178,51 @@ data "aws_iam_policy_document" "terraform_exec" {
     resources = ["*"]
   }
 
+  # --- deny boundary -------------------------------------------------------
+
+  # State lives in this account (docs/decisions/0004-state-in-each-account.md),
+  # so the exec role can reach it through PowerUserAccess without an extra
+  # grant -- and could also weaken or erase it. These denies draw the line
+  # between "may read and write state" and "may rewrite the history of what
+  # this platform used to be".
+  #
+  # Matched by name pattern rather than by ARN, because the bucket is created by
+  # a different stack and there is no output to reference. A deny that is
+  # slightly too broad is the safe direction for this to err in.
   statement {
-    sid       = "AssumeStateRoleForBackend"
-    effect    = "Allow"
-    actions   = ["sts:AssumeRole"]
-    resources = [local.state_role_arn]
+    sid    = "DenyWeakeningStateProtections"
+    effect = "Deny"
+
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteBucketPolicy",
+      "s3:PutBucketPolicy",
+      "s3:PutBucketVersioning",
+      "s3:PutBucketObjectLockConfiguration",
+      "s3:PutLifecycleConfiguration",
+      "s3:PutEncryptionConfiguration",
+      "s3:PutBucketLogging",
+    ]
+
+    resources = ["arn:aws:s3:::*-tfstate-*"]
   }
 
-  # --- deny boundary -------------------------------------------------------
+  # Deleting a specific object *version* is how state history is erased. Object
+  # Lock already refuses it; this makes the refusal independent of the lock
+  # window, and leaves ordinary unversioned deletes (which is how the backend
+  # releases its .tflock) working.
+  statement {
+    sid    = "DenyErasingStateHistory"
+    effect = "Deny"
+
+    actions = [
+      "s3:DeleteObjectVersion",
+      "s3:BypassGovernanceRetention",
+    ]
+
+    resources = ["arn:aws:s3:::*-tfstate-*/*"]
+  }
+
 
   # Self-modification. Without this, a compromised pipeline rewrites its own
   # trust policy and the workflow pinning above becomes decorative.

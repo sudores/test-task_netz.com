@@ -88,20 +88,6 @@ variable "deploy_toggle_parameter_arn" {
   type        = string
 }
 
-variable "state_account_id" {
-  description = <<-EOT
-    Account holding Terraform state. The role to assume there follows
-    modules/tfstate's naming, so it is derived rather than passed: two copies of
-    the same ARN are two things that can disagree.
-  EOT
-  type        = string
-
-  validation {
-    condition     = can(regex("^[0-9]{12}$", var.state_account_id))
-    error_message = "state_account_id must be a 12-digit AWS account id."
-  }
-}
-
 variable "tags" {
   description = "Tags applied to resources that support them."
   type        = map(string)
