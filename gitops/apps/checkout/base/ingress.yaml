@@ -11,6 +11,31 @@
 # rules list here is empty for that reason; a strategic-merge patch replaces a
 # list rather than merging into it, so the overlay owns it entirely.
 #
+# Which Host a merchant's request arrives with, because this file is the only
+# place that asserts an answer and the answer is now load-bearing twice over.
+#
+# Both overlays carry a rule for `origin-api.<zone>` and say that Cloudflare for
+# SaaS custom-hostname traffic arrives with that Host. Neither carries a rule for
+# any merchant hostname. That assertion has never been verified against
+# Cloudflare, and the tenancy configuration in the overlays depends on it:
+#
+#   if the assertion holds       merchant traffic matches the origin-api rule and
+#                               reaches the service as a *shared* host, so it is
+#                               accepted without being bound to a merchant.
+#                               TENANT_HOSTS cannot match.
+#   if it does not hold         the Host is the custom hostname, there is no
+#                               listener rule for it, and the ALB answers 404
+#                               before the service sees the request. Merchants
+#                               are broken at the edge, which is worse.
+#
+# So the tenant binding is latent either way, and that is not fixed by adding
+# hostnames here: a rule per merchant domain would have to be committed as each
+# merchant onboards, which is the per-file-per-tenant shape the ApplicationSet
+# exists to avoid. The durable answer is for the edge to inject the merchant as
+# a header derived from the custom hostname -- a Cloudflare transform rule or
+# Worker -- because a header survives both behaviours and does not depend on
+# resolving this question. tf/modules/edge owns that, and the register carries it.
+#
 # Known exposure, written down rather than left for a reviewer to notice: the
 # ALB is internet-facing and reachable directly, so an attacker who learns its
 # hostname can bypass Cloudflare and therefore the WAF. The fix is to accept

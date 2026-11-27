@@ -125,6 +125,19 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            # A second listener, for metrics only. The Ingress backend names the
+            # `http` port, so nothing routes to this one from outside the
+            # cluster -- which is the reason it is a separate listener rather
+            # than a path on 8080. /metrics describes the inside of the process
+            # and has no business being reachable from the internet, and a
+            # separate port is enforced by the ALB's target group rather than by
+            # remembering to keep a path out of a rules list.
+            #
+            # Still reachable from any pod in the cluster: there is no
+            # NetworkPolicy in this repository, so this narrows the exposure to
+            # the cluster rather than closing it. See the README register.
+            - name: metrics
+              containerPort: 9090
 
           envFrom:
             # The digest the manifest pinned, handed to the process so /version
@@ -133,6 +146,12 @@ spec:
             # template when only the digest changed.
             - configMapRef:
                 name: image-identity
+            # Which hostnames serve which merchant. Per environment, because the
+            # hostnames are, so the generator is in the overlay next to the
+            # Ingress whose hosts it has to match exactly -- a mismatch is a 403
+            # on every checkout, not a startup failure.
+            - configMapRef:
+                name: tenancy
 
           env:
             - name: POD_NAME
