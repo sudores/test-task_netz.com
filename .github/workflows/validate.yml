@@ -212,6 +212,54 @@ jobs:
             failed=1
           fi
 
+          # Helm charts, which this audit said nothing about -- and the thing
+          # it said nothing about is ArgoCD itself. tf/modules/gitops pulls the
+          # argo-cd chart from a live HTTPS repository by version, so a range
+          # there would mean the component that reconciles everything else is
+          # whichever one was published most recently when the bootstrap ran.
+          #
+          # In Terraform, a chart version is a `version =` attribute. Provider
+          # constraints use the same attribute name and *should* be ranges in a
+          # module (a module that pins exactly cannot be composed), so
+          # versions.tf is excluded by path -- which also makes this check
+          # enforce the convention that provider constraints live there and
+          # nowhere else.
+          floating_charts="$(grep -rn --include='*.tf' -E '^[[:space:]]*version[[:space:]]*=' tf/ \
+            | grep -v '/versions\.tf:' \
+            | grep -vE '=[[:space:]]*("[0-9]+\.[0-9]+\.[0-9]+"|var\.)' || true)"
+          if [ -n "${floating_charts}" ]; then
+            echo "::error::Helm chart versions in Terraform that are neither an exact x.y.z nor a variable:"
+            echo "${floating_charts}"
+            failed=1
+          fi
+
+          # The variable leg of the same check. `version = var.x` is only a pin
+          # if the variable refuses anything else, so every *_chart_version
+          # variable has to carry both an exact default and a validation. What
+          # is checkable here is that the constraint exists; whether the regexp
+          # inside it is right is not, which is why the default is checked too.
+          declared="$(grep -rhcE '^variable "[a-z_]*chart_version"' --include='variables.tf' tf/ \
+            | awk '{ total += $1 } END { print total + 0 }')"
+          validated="$(grep -rhA12 -E '^variable "[a-z_]*chart_version"' --include='variables.tf' tf/ \
+            | grep -cE 'can\(regex\("\^\[0-9\]' || true)"
+          defaulted="$(grep -rhA12 -E '^variable "[a-z_]*chart_version"' --include='variables.tf' tf/ \
+            | grep -cE '^[[:space:]]*default[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' || true)"
+          if [ "${declared}" -eq 0 ] || [ "${validated}" -ne "${declared}" ] || [ "${defaulted}" -ne "${declared}" ]; then
+            echo "::error::${declared} chart-version variable(s) in tf/, ${validated} with an exact-version validation, ${defaulted} with an exact default."
+            echo "A chart version reached through a variable is pinned by that variable or not at all."
+            failed=1
+          fi
+
+          # The other place charts are referenced is charts/platform/values.yaml,
+          # where every add-on is an ArgoCD Application and `targetRevision` on
+          # a chart source *is* the chart version. Those are not grepped here,
+          # deliberately: the iac job renders the chart and
+          # scripts/check-manifests.py asserts an exact x.y.z on every chart
+          # source in the render. That is the stronger check, because it judges
+          # what ArgoCD is actually handed rather than the values file it was
+          # built from -- a chart whose version comes from a template would
+          # pass a grep over values.yaml and fail there.
+
           exit "${failed}"
 
       # Two flags that must never appear in anything this repository executes.
