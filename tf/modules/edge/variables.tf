@@ -126,16 +126,107 @@ variable "managed_ruleset_ids" {
 }
 
 variable "rate_limit" {
-  description = "Rate limit applied to the API path. null disables it."
+  description = <<-EOT
+    Rate limit applied to the API path, per client IP.
+
+    There is deliberately no way to express "no rate limit". It used to be
+    `null`, and staging passed `null`, which meant the environment running the
+    identical image to production -- the platform's central promise -- ran it
+    with the throttle removed. An unthrottled byte-for-byte replica of a
+    checkout API is the best place in the world to develop an exploit before
+    firing it at the real one, and it was a quiet default rather than a decision
+    anybody made.
+
+    `nullable = false` with a default means a caller passing null gets this
+    limit rather than nothing. A deliberately permissive environment is still
+    expressible -- a large requests_per_period says so in a number a reviewer
+    can see -- and an absent one is not.
+  EOT
   type = object({
     requests_per_period = number
     period              = number
   })
-  default = null
+
+  nullable = false
+  default = {
+    requests_per_period = 300
+    period              = 60
+  }
 
   validation {
-    condition     = var.rate_limit == null || contains([10, 60, 120, 300, 600, 3600], try(var.rate_limit.period, 60))
+    condition     = contains([10, 60, 120, 300, 600, 3600], var.rate_limit.period)
     error_message = "Cloudflare accepts rate limit periods of 10, 60, 120, 300, 600 or 3600 seconds."
+  }
+
+  validation {
+    condition     = var.rate_limit.requests_per_period >= 1
+    error_message = "requests_per_period must be at least 1: a limit of zero blocks the API outright, which is a block rule rather than a rate limit."
+  }
+}
+
+variable "operational_paths" {
+  description = <<-EOT
+    What the edge does with the service's operational endpoints, which are
+    internet-facing because they share a hostname with the API.
+
+    They are not harmless. /metrics carries the running image digest as a label
+    and /version the git revision, so between them they tell an unauthenticated
+    caller exactly which build is live and therefore which published CVEs to
+    read -- and the rate limit only ever covered the API prefix, so neither was
+    throttled either.
+
+    `blocked` is refused at the edge outright. /metrics belongs here: it is
+    scraped in-cluster, so nothing legitimate reaches it from the internet.
+
+    `throttled` gets a tighter per-IP limit instead of a block, for the
+    endpoints something outside the cluster genuinely needs. /version is one:
+    scripts/healthgate.sh probes it through the edge on every deploy to confirm
+    the new digest is serving, and blocking it would break the deploy gate
+    rather than harden anything. Throttling it leaves the disclosure in place,
+    which is the application's problem to fix and is reported as such.
+
+    Matching is by prefix, not equality, so a trailing slash or an extra path
+    segment is not a way around a block. The cost is that a future endpoint
+    under the same prefix is caught too, which for operational endpoints is the
+    right default.
+  EOT
+  type = object({
+    blocked   = optional(list(string), ["/metrics"])
+    throttled = optional(list(string), ["/version"])
+
+    throttle = optional(object({
+      requests_per_period = number
+      period              = number
+      }), {
+      requests_per_period = 30
+      period              = 60
+    })
+  })
+
+  nullable = false
+  default  = {}
+
+  validation {
+    condition = alltrue([
+      for path in concat(var.operational_paths.blocked, var.operational_paths.throttled) :
+      startswith(path, "/")
+    ])
+    error_message = "Every operational path must start with \"/\": these are matched against http.request.uri.path, which always does."
+  }
+
+  validation {
+    condition     = length(setintersection(toset(var.operational_paths.blocked), toset(var.operational_paths.throttled))) == 0
+    error_message = "A path cannot be both blocked and throttled. The block runs first, so the throttle would be unreachable configuration that looks like a control."
+  }
+
+  validation {
+    condition     = contains([10, 60, 120, 300, 600, 3600], var.operational_paths.throttle.period)
+    error_message = "Cloudflare accepts rate limit periods of 10, 60, 120, 300, 600 or 3600 seconds."
+  }
+
+  validation {
+    condition     = var.operational_paths.throttle.requests_per_period >= 1
+    error_message = "throttle.requests_per_period must be at least 1: zero is a block, and a block is the other field."
   }
 }
 

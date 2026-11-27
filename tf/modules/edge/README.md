@@ -83,6 +83,67 @@ provider's data source, but could not be checked against the v5 provider schema
 from here — `terraform providers schema` needs a provider download. It is in the
 README register as such.
 
+## Operational endpoints, and staging
+
+`/metrics` and `/version` are internet-facing because they share a hostname with
+the API, and the rate limit only ever covered the API prefix, so both were
+unauthenticated and unlimited. `/metrics` labels its series with the running
+image digest and `/version` returns the git revision: together they tell any
+caller which build is live, and therefore which published CVEs to read.
+
+`operational_paths` splits them by what can actually be refused:
+
+- **`/metrics` is blocked.** It is scraped in-cluster
+  (`gitops/apps/checkout/base/scrape.yaml`), so nothing legitimate reaches it
+  from the internet.
+- **`/version` is throttled, not blocked.** `scripts/healthgate.sh` probes it
+  *through the edge* on every deploy to confirm the new digest is serving —
+  deliberately, so the gate exercises a merchant's path. Blocking it would break
+  every deploy and harden nothing, so the edge makes enumeration expensive and
+  the disclosure itself stays an application concern: `/version` should answer
+  "am I running what you expected" rather than "here is what I am running", and
+  `/metrics` should not carry the digest as a label at all. Both are reported to
+  the application lane rather than worked around here.
+
+`/healthz` and `/readyz` remain reachable and unthrottled, which is a choice and
+not an oversight: the same health gate polls `/healthz`, and they disclose
+nothing but liveness.
+
+The block rule is **not** gated on `waf_enabled`. Managed rules are a tunable
+product an environment can reasonably go without; refusing a path that should
+never have been public is a configuration line that costs nothing, and the
+environment running production's exact bytes is the last place to leave it off.
+The same reasoning is why `rate_limit` can no longer be null — staging passed
+`null`, which made the byte-for-byte replica of a checkout API the one copy
+without a throttle in front of it.
+
+Which of staging's divergences are legitimate: **one NAT gateway** (saves real
+money, risks only an environment whose job is to be rebuilt), **no ECR VPC
+endpoints**, **smaller nodes and fewer replicas**, **shorter secret recovery
+windows**. Which are not: **no rate limit** (fixed here), **no WAF managed
+rules** (the zone is shared with production, so the ruleset is already paid for
+— see below), and **no VPC flow logs**, which removes the only record of what
+talked to what in the environment most likely to be compromised first. The flow
+logs belong to `modules/network`, so they are reported rather than changed here.
+
+### One zone, two stacks — a collision this module cannot fix
+
+Worth reading before applying either environment. `tf/main.tf` passes the *same*
+`zone_id` for production and staging, and a `cloudflare_ruleset` of
+`kind = "zone"` is the single entrypoint for its phase on that zone. Two states
+therefore manage one object per phase: whichever environment applies last owns
+the rules, and the other keeps a state entry for rules that are no longer on the
+zone. The cache ruleset has always been created unconditionally by both, so this
+is not new, but the rate limit now is too, which makes the overlap wider rather
+than narrower. The zone settings have the same shape: `ssl`, HSTS and
+`tls_client_auth` are zone-wide, so one environment's value is the other's
+value.
+
+The fix is a zone per environment (or a stack that owns the zone and one that
+does not), and it is a root change. Until then, `authenticated_origin_pull` is
+dropped rather than set to `off` when it is false, so at least an environment
+that opts out cannot disable it for the environment that opted in.
+
 ## The Cloudflare credential this module implies
 
 `provider "cloudflare" {}` in `tf/providers.tf` means an API token in the

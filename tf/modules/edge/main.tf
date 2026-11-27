@@ -37,6 +37,18 @@ locals {
     var.additional_origin_allowed_cidrs,
   )
   origin_allowed_ipv6_cidrs = data.cloudflare_ip_ranges.cloudflare.ipv6_cidrs
+
+  # Path matching for the operational endpoints, built here so the two rules
+  # below cannot disagree about how a path is matched. starts_with rather than
+  # eq, because "/metrics/" and "/metrics/anything" are the same endpoint as far
+  # as an attacker is concerned and an exact match would let both through.
+  blocked_paths_expression = join(" or ", [
+    for path in var.operational_paths.blocked : "starts_with(http.request.uri.path, \"${path}\")"
+  ])
+
+  throttled_paths_expression = join(" or ", [
+    for path in var.operational_paths.throttled : "starts_with(http.request.uri.path, \"${path}\")"
+  ])
 }
 
 # ---------------------------------------------------------------------------
@@ -252,34 +264,96 @@ resource "cloudflare_ruleset" "waf" {
 # Rate limiting
 # ---------------------------------------------------------------------------
 
+# No count. The rate limit is not optional any more and var.rate_limit cannot
+# be null -- see the variable for why an environment running production's exact
+# bytes with the throttle removed was the wrong thing to make easy.
 resource "cloudflare_ruleset" "rate_limit" {
-  count = var.rate_limit == null ? 0 : 1
-
   zone_id     = var.zone_id
   name        = "api-rate-limit"
-  description = "Per-IP rate limit on the checkout API"
+  description = "Per-IP rate limits on the checkout API and its operational endpoints"
   kind        = "zone"
   phase       = "http_ratelimit"
+
+  rules = concat(
+    [
+      {
+        action      = "block"
+        expression  = "starts_with(http.request.uri.path, \"${var.api_path_prefix}\")"
+        enabled     = true
+        description = "Rate limit the API path per client IP"
+
+        ratelimit = {
+          # Per client IP. On a multi-tenant checkout API, keying on IP alone is
+          # the blunt instrument: it is right for scripted abuse and wrong for a
+          # merchant behind a corporate NAT. A per-merchant key (a header or the
+          # custom hostname) is the refinement, and it needs real traffic data to
+          # pick thresholds that do not break a legitimate burst.
+          characteristics = ["ip.src", "cf.colo.id"]
+
+          period              = var.rate_limit.period
+          requests_per_period = var.rate_limit.requests_per_period
+          mitigation_timeout  = var.rate_limit.period
+        }
+      },
+    ],
+
+    # The endpoints that must stay reachable but should not be free. /version is
+    # probed through the edge by the deploy health gate, so a block would break
+    # every deploy; a tight per-IP limit leaves the gate working and makes
+    # enumerating build digests expensive rather than instant.
+    length(var.operational_paths.throttled) == 0 ? [] : [
+      {
+        action      = "block"
+        expression  = local.throttled_paths_expression
+        enabled     = true
+        description = "Rate limit the operational endpoints per client IP"
+
+        ratelimit = {
+          characteristics     = ["ip.src", "cf.colo.id"]
+          period              = var.operational_paths.throttle.period
+          requests_per_period = var.operational_paths.throttle.requests_per_period
+          mitigation_timeout  = var.operational_paths.throttle.period
+        }
+      },
+    ],
+  )
+}
+
+# ---------------------------------------------------------------------------
+# Operational endpoints
+#
+# /metrics and /version are internet-facing because they share a hostname with
+# the API, and they are not harmless: /metrics carries the running image digest
+# as a label, /version the git revision. Together they tell an unauthenticated
+# caller which build is live and therefore which published CVEs to go and read.
+#
+# This ruleset is deliberately NOT gated on var.waf_enabled. Managed rules are a
+# paid, tunable product that an environment can reasonably go without; refusing
+# a request to a path that should never have been public is a configuration line
+# that costs nothing, and staging -- which runs production's exact bytes -- is
+# the last place to leave it off.
+#
+# The custom-rules phase runs before the managed phase and before rate limiting,
+# so a blocked path needs no rate limit: the request never reaches one. No
+# logging block: a block is recorded in Security Events regardless, and that
+# attribute exists for the actions whose default is not to log.
+# ---------------------------------------------------------------------------
+
+resource "cloudflare_ruleset" "operational_paths" {
+  count = length(var.operational_paths.blocked) == 0 ? 0 : 1
+
+  zone_id     = var.zone_id
+  name        = "operational-endpoints"
+  description = "Refuse the service's operational endpoints at the edge"
+  kind        = "zone"
+  phase       = "http_request_firewall_custom"
 
   rules = [
     {
       action      = "block"
-      expression  = "starts_with(http.request.uri.path, \"${var.api_path_prefix}\")"
+      expression  = local.blocked_paths_expression
       enabled     = true
-      description = "Rate limit the API path per client IP"
-
-      ratelimit = {
-        # Per client IP. On a multi-tenant checkout API, keying on IP alone is
-        # the blunt instrument: it is right for scripted abuse and wrong for a
-        # merchant behind a corporate NAT. A per-merchant key (a header or the
-        # custom hostname) is the refinement, and it needs real traffic data to
-        # pick thresholds that do not break a legitimate burst.
-        characteristics = ["ip.src", "cf.colo.id"]
-
-        period              = var.rate_limit.period
-        requests_per_period = var.rate_limit.requests_per_period
-        mitigation_timeout  = var.rate_limit.period
-      }
+      description = "Block operational endpoints that have no internet consumer"
     }
   ]
 }
