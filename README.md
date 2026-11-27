@@ -105,6 +105,41 @@ first into the one that takes payments.
 **Cost:** the image uploads twice, and a promotion must verify the digest in the target registry
 rather than assume it. [→ 0005](docs/decisions/0005-registry-per-account.md)
 
+### 5. A boundary is never managed by the thing it bounds
+
+This started as three separate arguments and turned out to be one sentence, which is why it is here
+rather than buried in an ADR.
+
+The pipeline is the most privileged identity in each account — Terraform runs only in CI, so there
+is no human credential to compete with it. That makes every control it could edit advisory. The
+consequence is applied in four places, and the cost is paid in four places too:
+
+- **A managed permissions boundary** carried by every role the stack creates, with `iam:CreateRole`
+  conditioned on carrying it and `sts:AssumeRole` denied outright. Without it, the deny boundary
+  protected one role while that same role could create a second one, attach `AdministratorAccess`
+  and assume it — three API calls past every deny. The cost: three modules had to accept the
+  boundary as a *required* input, because an optional one turns a plan-time missing argument into an
+  `AccessDenied` half-way through an apply.
+- **The CloudTrail evidence bucket lives in the bootstrap stack**, which this pipeline cannot apply,
+  and its bucket policy fences the platform principals out from both directions. A trail the
+  escalated role can erase is not evidence. The cost: a human applies that stack, and the bucket
+  name is composed from a prefix rather than read from an output, because it is in another state.
+- **Service Control Policies are deliberately not here at all**
+  ([0010](docs/decisions/0010-organization-scps-out-of-scope.md)). An SCP is a ceiling on every
+  principal in the account including the one applying this stack, so a stack that writes its own SCP
+  can raise its own ceiling. The cost is the uncomfortable one: the platform is **correct for the
+  layer it owns and depends on a layer it does not**, and nothing in this code can check that layer
+  is there.
+- **The ArgoCD trust boundary is the known exception.** The root Application syncs the chart that
+  defines all three AppProjects, so the boundary is managed by the thing it constrains, and
+  Terraform's `ignore_changes` means nothing outside Git re-reads it. The only control left is
+  CODEOWNERS on `charts/platform/**` — which is why the CODEOWNERS teams not existing is a
+  load-bearing gap and not a cosmetic one.
+
+The honest counterargument, which a reviewer should press: every one of these trades a control the
+pipeline can fix for a control a human must. That is slower during an incident, and the break-glass
+path exists because of it.
+
 ### Also decided, and worth a look
 
 `default_tags` through an aliased identity provider to break a provider↔data cycle — **pending
@@ -125,11 +160,16 @@ Required by the brief, with the risk owned rather than hidden:
   and staging is exactly where unreviewed code lands first, so the environment most likely to
   contain an exploitable bug is the one without managed rules in front of it. Mitigations that do
   apply: no production data, a separate account, the same admission policies, and the same
-  IAM-only cluster authentication. `SECURITY.md` will carry the full analysis.
+  IAM-only cluster authentication. [`SECURITY.md`](SECURITY.md) carries the full analysis.
 - **One NAT gateway** for the whole VPC, where production runs one per zone. It saves roughly 90 USD
   a month and makes every private subnet depend on one zone staying healthy — a correlated failure
   that arrives during the zone event you are already handling. Acceptable in an environment whose
   job is to be rebuilt; not in the one that takes payments.
+- **Not on this list any more: the rate limit.** Staging used to pass `null`, which meant the
+  environment running production's identical bytes ran them with the throttle removed — an
+  unthrottled byte-for-byte replica of a checkout API being the best place there is to develop an
+  exploit before firing it at the real one. The variable can no longer express "no rate limit": a
+  permissive environment is a large number a reviewer can see, and an absent one is unrepresentable.
 - **No VPC endpoints for ECR.** Image pulls cross the single NAT gateway instead, because in staging
   the endpoints would cost more than the traffic they save. It does mean a NAT-zone failure stops
   new pods pulling images, which is the same correlated risk again.
@@ -355,87 +395,129 @@ Those are audit tiers T1, T2 and T4 — see the register below.
 
 Undisclosed mocks are worse than disclosed ones, so here is all of it.
 
-### Stubs
+### Stubs and placeholders — things that need a real account, org or zone
 
 | What | State | What would ship next |
 | --- | --- | --- |
-| **Postgres** | stub only, per the brief: nothing is provisioned and nothing about it is in Terraform. Intended shape: `db.r6g.large` Multi-AZ in production and `db.t4g.medium` single-AZ in staging, in `modules/network`'s **isolated** subnets (no NAT, no internet gateway), with IAM database authentication so there is no password to rotate or leak, and 14/7-day backup retention | the `aws_db_instance`, its subnet group in the isolated tier, PITR, and a `rds-db:connect` grant on the service's IRSA role |
+| **Postgres** | stub only, per the brief: nothing is provisioned. Intended shape: `db.r6g.large` Multi-AZ in production and `db.t4g.medium` single-AZ in staging, in `modules/network`'s **isolated** subnets (no NAT, no internet gateway), IAM database authentication so there is no password to rotate or leak, 14/7-day backup retention | the `aws_db_instance`, its subnet group in the isolated tier, PITR, and an `rds-db:connect` grant on the service's IRSA role. The rollback design that depends on it is in [`docs/technical-questions.md`](docs/technical-questions.md) |
+| **Account ids, Cloudflare zone and account ids, GitHub org/repo** | `PLACEHOLDER` values in `tf/main.tf` and `tf/modules/cicd-identity`. Security-relevant, not cosmetic: they appear in trust policies | real values |
 | **Merchant custom hostname** | one `PLACEHOLDER` hostname with a DV certificate; no real zone, no issuance | the hostname lifecycle driven by merchant onboarding, with status surfaced as an alert |
-| **Account ids, Cloudflare zone and account ids, GitHub org/repo** | `PLACEHOLDER` values in `tf/main.tf` and `tf/modules/cicd-identity` | real values; they are security-relevant, not cosmetic — they appear in trust policies |
-| **`.terraform.lock.hcl`** | does not exist; versions are pinned but not hashed | `terraform providers lock -platform=…` (audit tier T2) |
-| **State archive outside the account** | not implemented. Object Lock, versioning and a deny boundary protect state *within* the account; nothing survives the account itself | a scheduled `terraform state pull` into an archive in a different account, plus cross-region replication for region loss |
-| **Break-glass principal fence** | `allowed_principal_arns = []` in `tf/s3_state`, so the state bucket policy has no principal fence yet | populate on a second apply with the exec role and a human break-glass role, once both exist |
+| **`.terraform.lock.hcl`** | does not exist; providers are pinned by version but not hashed. `terraform.yml` uses `-lockfile=readonly`, so it fails closed until this is committed | `terraform providers lock -platform=…` (audit tier T2) |
+| **`flake.lock`** | does not exist, because writing it requires evaluating the flake and no `nix` command was run. The nixpkgs input is pinned by revision, so it is an immutable pointer without a receipt — not yet the reproducibility a locked flake gives | `nix flake lock`, then commit it |
+| **ArgoCD GPG key material** | `gpg_public_keys = {}`. The key *id* in the chart is GitHub's real published web-flow key; the unfilled thing is the key material Terraform loads. The module now refuses to install signature enforcement with an empty map rather than syncing nothing | load the real key in the same change that turns enforcement on |
+| **Ruleset bypass actor id** | `.github/rulesets/main.json` carries the GitHub Actions app as a bypass actor with `actor_id: "PLACEHOLDER"` — deliberately a *string*, so applying the ruleset fails with a type error rather than silently installing a bypass for an integration nobody verified | `gh api /repos/$OWNER/$REPO/installations` to resolve it |
+| **Alert subscribers** | one `PLACEHOLDER` address on both security topics. An SNS email subscription stays in `PendingConfirmation` until a human clicks a link while Terraform reports it created, so "the alert topic has a subscriber" is not a claim this configuration can make | real addresses, confirmed, plus a second channel that is not email |
+| **CODEOWNERS teams** | `@zenith-ai/*` do not exist — confirmed read-only (`gh api orgs/zenith-ai` → 404). GitHub **silently ignores** an entry naming a non-existent team, so these lines currently require nothing. `scripts/check-codeowners.sh` now fails on it, deliberately **not** as a required status check: red on every pull request for a known reason teaches people to route around checks | create the teams, then add `{ "context": "codeowners" }` to `required_status_checks` in the same change |
+| **`.github/allowed-signers`** | `github-actions[bot]`, `web-flow` and one `PLACEHOLDER` human login | the real platform team logins; an empty list fails the check closed rather than permitting everyone |
+| **GitHub Environment variables** | the pipeline reads `vars.AWS_DEPLOY_ROLE_ARN`, `vars.AWS_TERRAFORM_ROLE_ARN` and `vars.AWS_REGION` from the `staging` and `prod` Environments. They cannot live in the repository: the ARNs contain an account id, and the Environment is what carries the approval gate | set them per environment, with required reviewers on `prod` |
+| **Rulesets** | written as JSON, never applied — applied by a human with admin through the API, deliberately not by a pipeline that could then rewrite its own constraints | apply both, then confirm with `gh api .../rulesets/rule-suites` that they are actually blocking things |
+| **`TENANT_HOSTS`** | set in prod from `local.merchants`, but no Ingress rule exists for that hostname in either overlay, so the host→merchant binding cannot match today | the edge supplying tenant identity as a header derived from the custom hostname |
 | **OWASP Core Ruleset** | not deployed: its id could not be verified against Cloudflare's documentation | read the id from the account's ruleset listing, then a paranoia and scoring pass before it goes in front of a JSON API |
-| **ArgoCD GPG keys** | `gpg_public_keys = {}`, so `signatureKeys` enforcement cannot yet be satisfied | load the real key in the same change that turns enforcement on |
-| **`job_workflow_sha` pinning** | implemented, defaults to `null` | enable with the two-phase rotation, once break-glass exists |
-| **Break-glass access** | not designed. Terraform is CI-only and no human role exists | a human role under MFA whose use alerts, defined in `SECURITY.md` |
-| **GitHub Environment variables** | the pipeline reads `vars.AWS_DEPLOY_ROLE_ARN` and `vars.AWS_REGION` from the `staging` and `prod` GitHub Environments. They are not in the repository and cannot be: the role ARN contains an account id, and the Environment is what carries the approval gate | set them once per environment, together with the required reviewers on `prod` |
-| **Ruleset bypass for the deploy commit** | `bypass_actors` is empty in `.github/rulesets/main.json`, so as committed the pipeline's digest commit to `main` would be **refused**. Adding the Actions app as a bypass actor is all-or-nothing — GitHub cannot scope a bypass to a path — so the restriction that the pipeline only touches `gitops/apps/**/overlays/**` is enforced by the script and by `commit-signatures.yml` running on pushes, not by the platform. The full analysis is in [`.github/rulesets/README.md`](.github/rulesets/README.md) | a separate GitOps repository, where the pipeline's write access is to a repository containing nothing else |
-| **`.github/allowed-signers`** | holds `github-actions[bot]` and one `PLACEHOLDER` human login | the real platform team logins; an empty list fails the check closed rather than permitting everyone |
-| **CODEOWNERS teams** | `@zenith-ai/*` teams are placeholders and do not exist. GitHub **silently ignores** a CODEOWNERS entry naming a non-existent team, so these lines currently require nothing | create the teams; the ownership shape is what the file is for |
-| **Rulesets** | written as JSON, never applied — they are created by a human with admin through the API, deliberately not by a pipeline that would then be able to rewrite its own constraints | apply both, then confirm with `gh api .../rulesets/rule-suites` that they are actually blocking things |
-| **ALB reachable directly** | the ingress is internet-facing, so an attacker who learns the ALB hostname bypasses Cloudflare and therefore the WAF. This is the largest exposure in the design and it is not mitigated | accept traffic only from Cloudflare — their published ranges as `inbound-cidrs`, or a Cloudflare Tunnel so the origin has no public listener at all |
-| **Canary weights are replica-weighted** | there is no traffic router, so Rollouts implements a weight by replica count: with 3 replicas the finest canary is 33%, and in staging with 2 replicas the first step is 50%. The `setWeight` numbers are therefore approximate, and the Rollout says so | ALB weighted target groups, once it is confirmed that Auto Mode's built-in controller honours the action annotations Rollouts rewrites |
-| **VictoriaMetrics service address** | the canary analysis queries `vmsingle-observability.observability.svc`, derived from the Helm release name. Unverified against a running cluster | confirm on first install; a wrong address makes every AnalysisRun error rather than pass, which is the right failure direction |
-| **P95 measured at the service, not the ingress** | the brief specifies the ingress. ALB latency is in CloudWatch, not in VictoriaMetrics, so the SLO rule measures from the Go handler inwards and misses ALB queueing and TLS termination | a CloudWatch exporter, or ALB access logs into the metrics pipeline |
-| **ExternalSecret wired and unused** | the checkout service reads no secret yet, because Postgres is a stub. The `SecretStore` and `ExternalSecret` exist and will populate a Secret nothing mounts | mount it when there is a database to connect to |
-| **Ratify chart version inferred** | `1.4.9` is the project's latest GitHub release; the chart is OCI-only and anonymous tag listing was refused, so the chart version was not verified | `helm show chart oci://ghcr.io/ratify-project/ratify-chart/ratify --version 1.4.9` before the first install |
-| **`.golangci.yml` and `.zap/rules.tsv`** | written, never run, so the linter set and the ZAP tuning are unverified against a real run | first green pipeline settles both; the ZAP rules file deliberately contains no suppressions |
+| **Ratify chart version inferred** | `1.4.9` is the project's latest GitHub release; the chart is OCI-only and anonymous tag listing was refused | `helm show chart oci://…/ratify --version 1.4.9` before the first install |
+| **A namespace per tenant tier** | the tenant AppProject has one destination namespace, so a second merchant tier would share `checkout` | a namespace, a project and a secret prefix per tier, generated from the same list the ApplicationSet uses |
+
+### Controls that are partial, with the gap named
+
+These are the ones worth arguing about in a review, because each is a real control with a real
+hole rather than an absence.
+
+| What | The gap |
+| --- | --- |
+| **The ALB is reachable directly** | the ingress is internet-facing, so an attacker who learns the ALB hostname bypasses Cloudflare and therefore the WAF, the rate limit and HSTS — and the edge publishes a predictable `origin-api.<zone>` convention, so one DNS or certificate-transparency lookup finds it. `tf/modules/edge` now has Authenticated Origin Pull and the inputs for a Cloudflare-IP-only restriction, but **nothing enforces the restriction on the AWS side**. This is the largest exposure in the design, and it is now load-bearing twice: `POST /api/checkout` binds a request to a merchant using the `Host` header, so reaching the origin directly means choosing your own tenant |
+| **One cluster-wide External Secrets identity** | it can read every platform secret including `zenith-<env>/cloudflare`, the API token that manages the edge — so the prize reachable from the `checkout` namespace is the control sitting in front of the ALB. The Gatekeeper constraint on secret-path prefixes is a *compensating* control at admission, not isolation. The real fix (a role per namespace trusted from that namespace's own service account, with each `SecretStore` naming its identity) is specified in `charts/platform/README.md` and unbuilt; it would also move the `SecretStore` into the chart, because a role ARN carries an account id |
+| **The ruleset bypass is all-or-nothing** | GitHub cannot scope a bypass to a path, so any workflow granted `contents: write` can push arbitrary content to `main` — unreviewed, bypassing required signatures, status checks and code-owner review — and ArgoCD reconciles `main` with `selfHeal: true`. Three jobs hold that grant today; a fourth is a one-line diff. The compensations (`GITOPS_WRITABLE_PATHS` in `scripts/lib.sh`, `main-push-policy.yml`, `commit-signatures.yml` on push) are **detective only**, and they rest on CODEOWNERS gating `/.github/` and `/scripts/` — which currently requires nobody. The preventive answer is a separate GitOps repository |
+| **Service Control Policies** | deliberately not managed here, and the platform is not correct without them — a boundary may not be managed by the thing it bounds. Nothing in this code can verify they exist, because a principal cannot read the policies that constrain it. See [0010](docs/decisions/0010-organization-scps-out-of-scope.md) |
+| **The account trail can be reconfigured by the account** | an organisation trail is the version of this control the watched account cannot touch, and it needs an Organization and a management account, neither of which exists here. `organizations:*` is denied to the pipeline. The boundary denies deleting and stopping the trail, not updating it |
+| **AWS Config is absent, on cost** | deliberately, with the reasoning and the reversal trigger in `tf/modules/detection/main.tf` rather than inferred from the absence: it bills per configuration item, against Auto Mode continuously replacing nodes, ENIs and volumes |
+| **Node hardening covers the minority pool** | IMDSv2, a one-hop metadata limit and encrypted EBS are applied to the managed node group. EKS Auto Mode nodes are the *primary* compute and run AWS-managed launch templates this code does not own; `tf/modules/cluster/README.md` states precisely what can and cannot be set |
+| **The permissions boundary is `Allow *` minus the denies** | it buys inheritance and non-detachability, not a narrower allow surface. Narrowing it from real CloudTrail data with IAM Access Analyzer is the next step, and the document is already within sight of the 6,144-character managed-policy limit while a role may carry only one boundary — so growth means choosing |
+| **The log bucket's lifecycle belongs to the pipeline** | the boundary denies deleting the logs and bypassing retention, but the pipeline owns the bucket's lifecycle rules, so it can still expire them in a day. That change is a management event in a trail it cannot reach. Closing it properly means moving the log bucket into the bootstrap stack and losing lifecycle management from the platform stack |
+| **State Object Lock is GOVERNANCE, not COMPLIANCE** | an escalated admin with `s3:BypassGovernanceRetention` can still erase versions; the bucket policy restricts that to the recovery identities and the alarm is the control. COMPLIANCE was rejected because it cannot be shortened by anyone including root, and on a bucket the backend versions every run a wrong value is unfixable storage |
+| **The us-east-1 alert topic is unencrypted** | KMS keys are regional, so SSE there means a second CMK to protect the name of an IAM API call, and `alias/aws/sns` cannot be granted to EventBridge at all. Scanners will flag it; the justification is the comment, not a suppression |
+| **No NetworkPolicy anywhere** | `/metrics` on 9090 is off the internet (the Ingress names only the `http` port) but reachable from any pod in the cluster. The shape of the right policy, and why it was not guessed at, is in the ArgoCD lane's note: a policy that selects a pod makes that direction deny-by-default, so it must enumerate the ALB's own ingress too — and whether Auto Mode's CNI enforces NetworkPolicy for these pods was not verifiable offline. A policy that is silently not enforced is worse than none |
+| **Two environments' secret prefixes in one constraint** | `checkout-secret-paths` allows `zenith-prod/checkout` *and* `zenith-staging/checkout` in both clusters, because `policy/` is plain YAML with nothing to template from. Harmless today, since the other environment's secret is in another AWS account |
+| **`admin` and `edit` are not denied** | the roleRef constraint refuses `cluster-admin` and `system:masters`. A RoleBinding to `admin` or `edit` reads every Secret in its namespace and is not refused, because confirming the six upstream charts do not bind them needs the charts rendered |
+| **P95 is measured at the service, not the ingress** | the brief specifies the ingress. ALB latency is in CloudWatch, not VictoriaMetrics, so the SLO rule measures from the Go handler inwards and misses ALB queueing and TLS termination |
+| **Canary weights are replica-weighted** | there is no traffic router, so Rollouts implements a weight by replica count: with 3 replicas the finest canary is 33%, and in staging with 2 the first step is 50%. The `setWeight` numbers are approximate and the Rollout says so |
+| **Trivy's and cosign's versions are opaque** | each is chosen *inside* a pinned third-party action and stated nowhere in this repository, so the development shell's scanner is a different build from the gate's and the finding sets can differ. The action pin is real; the tool version behind it is not knowable from here |
+| **`helm`, `shellcheck` and `python3` in CI** | `helm` and `kubectl` are now pinned, and PyYAML by version and hash. `shellcheck` and `python3` still come from the continuously-rebuilt runner image, so a rebuild can fail a pull request that changed nothing — for these, CI is the unpinned side and no flake can fix it |
+| **The Cloudflare provider implies a long-lived token** | `provider "cloudflare" {}` needs an API token with zone-edit rights, which contradicts "no long-lived credentials anywhere in this platform". It is the one standing credential in the design |
+| **State archive outside the account** | Object Lock, versioning and the deny boundary protect state *within* the account; nothing survives the account itself. A scheduled `state pull` into an archive in another account, plus cross-region replication for region loss, is what would close it |
+| **`ExternalSecret` wired and unused** | the checkout service reads no secret yet, because Postgres is a stub. The `SecretStore` and `ExternalSecret` exist and will populate a Secret nothing mounts |
+| **`SHARED_HOSTS` duplicates the Ingress hosts** | a `configMapGenerator` cannot read another resource, so the hostnames are written twice per overlay. A mismatch is a 403 on every checkout rather than a startup failure; the offline cross-check asserts the equality, and making that a blocking CI step is the real fix |
 
 ### Not executed in this environment
 
 By explicit constraint. Nothing below has been run, and no output from any of it is reproduced
 anywhere in this repository as if it had been:
 
-`terraform fmt` · `terraform validate` · `terraform plan` · `terraform apply` ·
-`terraform providers lock` · `go build` · `go test` · `golangci-lint` · `docker build` ·
-`docker run` · `curl /healthz` · `trivy image` · `trivy config` · `cosign sign` ·
-`zap-baseline` · CodeQL · `helm lint` · `kubectl apply` · `argocd app sync` ·
-`kubectl argo rollouts` · `conftest`
+`terraform validate` · `terraform plan` · `terraform apply` · `terraform providers lock` ·
+`go build` · `go test` · `go vet` · `golangci-lint` · `docker build` · `docker run` ·
+`curl /healthz` · `trivy fs` · `trivy image` · `trivy config` · `cosign sign` · `cosign verify` ·
+`zap-baseline` · CodeQL · `shellcheck` · `pip install` · `kubectl apply` · `argocd app sync` ·
+`kubectl argo rollouts` · `gator verify` · `conftest` · every `nix` command ·
+`gh api --method POST /rulesets`
 
-Three exceptions, disclosed rather than buried, all of them local renderers reading this
-repository's own files with no network access and no third-party code execution:
+What **was** run, disclosed rather than buried. All of it is local, offline, and reads only this
+repository's own files — no third-party code was executed and nothing was built:
 
 | Command | What it bought |
 | --- | --- |
-| `gofmt -e -l -w app/` | the Go parses and is formatted |
-| `helm template platform charts/platform` | the chart renders: 15 objects, the sync waves in the intended order, and the install-time ARNs reaching the service accounts through `tpl` |
-| `kubectl kustomize gitops/apps/checkout/overlays/{staging,prod}` | both overlays build: 10 objects each, the right hostnames, replica counts and secret paths |
+| `gofmt -e -l -w app/` | the Go parses and is canonically formatted |
+| `terraform fmt -recursive tf/` | canonical HCL, on the two files `validate.yml` gates and that were failing on `main` |
+| `helm template platform charts/platform` | the chart renders: 17 objects, sync waves in the intended order, and install-time ARNs reaching the service accounts through `tpl` |
+| `kubectl kustomize gitops/apps/checkout/overlays/{staging,prod}` | both overlays build: 11 objects each, the right hostnames, replica counts, ports and secret paths |
+| `python3 scripts/check-yaml.py` | 52 YAML files parse with duplicate keys refused |
+| `python3 scripts/check-manifests.py` | 39 rendered objects, 0 findings, across the assertions no scanner makes |
+| `bash -n`, `python3 -m py_compile` | every shell script and both Python gates parse |
+| read-only `gh api`, `git ls-remote`, registry and checksum `GET`s | the pins: action commit SHAs, the upstream EKS module's own variable names, image digests, published `SHA256SUMS`/`checksums.txt`, and `GOLANG_VERSION` read out of a pinned image's config blob |
 
-The last one **found a real bug that review would not have.** kustomize rewrites references to
-generated ConfigMaps using a built-in table of field paths, and that table does not include a
-Rollout — so the ConfigMap was created as `image-identity-5c29g567k4` while the Rollout still asked
-for `image-identity`, and the pods would have failed to start on the first deploy with "configmap not
-found". Fixed with an explicit `nameReference` configuration
-(`gitops/apps/checkout/base/kustomizeconfig/namereference.yaml`), which documents the trap.
+Two of those found real defects that review did not. `kubectl kustomize` found that kustomize does
+not rewrite a generated ConfigMap reference for a **Rollout** — its name-reference table does not
+cover custom resources — so the ConfigMap was created as `image-identity-<hash>` while the Rollout
+still asked for `image-identity`, and the pods would have failed on the first deploy with "configmap
+not found", in the cluster, with no earlier signal. And reading `GOLANG_VERSION` out of the builder
+image showed `app/go.mod` declaring a Go patch the repository does not build with.
 
-Nothing else in the list above was run, and no output from any of it is reproduced anywhere in this
-repository as if it had been.
+Consequences, stated plainly: **the HCL is unverified by a parser** — `fmt` formats, it does not
+evaluate, which is exactly how a duplicated provider block and a reference to a non-existent local
+survived in `tf/versions.tf` until they were read by hand. The Go compiles only as far as `gofmt`
+proves it parses. The YAML is schema-unvalidated beyond parsing and the assertions in
+`check-manifests.py`. There are no plan artifacts. The checks under
+[Verification](#verification) are what stands in for all of it.
 
-Consequences, stated plainly: the HCL is unverified by a parser, **Terraform formatting has
-certainly drifted**, the YAML is schema-unvalidated beyond parsing (every workflow and manifest was
-parsed with a YAML parser, which catches syntax but not a wrong key name), and there are no plan
-artifacts. The checks listed under [Verification](#verification) are what stands in for them.
-
-Audit tiers that would close the gap, each approvable on its own: **T1** `fmt -check` (local binary,
-no network) · **T2** `init -backend=false` + `validate` + `providers lock` (downloads the three
-pinned providers from `registry.terraform.io`) · **T4** the acyclicity harness for
+Audit tiers that would close the gap, each approvable on its own: **T2** `init -backend=false` +
+`validate` + `providers lock` (downloads the pinned providers from `registry.terraform.io`) ·
+**T3** the `modules/assets` dummy-credential plan artifact · **T4** the acyclicity harness for
 [0003](docs/decisions/0003-default-tags-via-alias.md), which needs no credentials because Terraform
 cycle-checks the graph before executing anything.
+
+### Gates that are deliberately red
+
+Three checks fail on the current tree on purpose, because the alternative was to write a gate that
+passes. Each is a prerequisite with a named owner rather than a bug:
+
+| Gate | Why it is red |
+| --- | --- |
+| `codeowners` | the `@zenith-ai` org does not exist, so every owner resolves to nobody. Not a required check, for that reason |
+| `trivy config` over the initialised `tf/` tree | expected to flag the EKS API endpoint realised inside the downloaded upstream module. Predicted from the configuration, not observed — `.trivyignore` does not exist yet and is created by the first accepted finding |
+| `terraform.yml` plan | `-lockfile=readonly` fails closed until `.terraform.lock.hcl` is committed, and the trusted-workflow `fileexists()` precondition means a trust naming a file not in the commit is a plan error rather than a pre-authorised slot |
 
 ### Also absent
 
 No pipeline-run screenshots and no staging URL — both optional in the brief, and both would require
-running the thing.
+running the thing. No tracing, no RUM and no log pipeline: the service logs structured JSON to
+stdout and nothing collects it.
 
 ## What is not built yet
 
+Every part of the brief now has its deliverable. What remains is listed above as a gap in a control
+rather than a missing file, with two exceptions:
+
 | Brief | Missing |
 | --- | --- |
-| Part 4 — GitOps promotion | `.github/workflows/terraform.yml` — plan on pull request, apply on merge. Everything else in Part 4 is built |
-| Part 5 — observability, security, cost | `dashboards.md`, `SECURITY.md`, `COST_NOTES.md`, `observability/` |
-| Part 6 — backups, DR, on-call | `ON-CALL.md` |
-| Optional | the six technical questions |
+| Part 2 — plan artifacts | no `terraform plan` output, because environment identity is derived from credentials by design, so a full-stack plan needs real credentials in a real account. `modules/assets` *can* be planned offline in a throwaway harness and that artifact is available on request (audit tier T3) |
+| Optional | pipeline-run screenshots and a staging URL |
 
 One forward reference remains, and it is intentional: `known-good.json` does not exist in either
 overlay. It is written by the pipeline after a health gate passes, so seeding it would mean inventing
