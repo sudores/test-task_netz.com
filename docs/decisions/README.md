@@ -13,3 +13,4 @@ were considered and the cost that was accepted. Written while deciding, not afte
 | [0006](0006-interface-wrapper-modules.md) | Root orchestrates, modules own resources | a module earns its boundary by holding an opinion, not by wrapping a resource type |
 | [0007](0007-two-helm-releases-then-gitops.md) | Exactly two Helm releases | anything more puts cluster state into Terraform state |
 | [0008](0008-terraform-runs-only-in-ci.md) | Terraform runs only in CI | a standing human credential for production is the largest blast radius in the platform |
+| [0009](0009-github-hosted-runners.md) | GitHub-hosted runners only | CI is the part of a platform most likely to be compromised, so it runs outside the blast radius rather than inside the VPC |

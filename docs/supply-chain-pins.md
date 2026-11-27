@@ -105,26 +105,101 @@ before it sits in front of a JSON checkout API anyway.
 the merchant hostname are `PLACEHOLDER` values. They are listed in the README's Mock &
 Non-Execution Register.
 
+## GitHub Actions
+
+Every `uses:` is a 40-character commit SHA with the version in a trailing comment. No tags, no
+major-version aliases: a tag is a pointer the publisher can move, and an action runs with the
+permissions of the job that calls it.
+
+| Action | Version | Commit |
+| --- | --- | --- |
+| `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
+| `actions/setup-go` | v7.1.0 | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` |
+| `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
+| `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
+| `aws-actions/configure-aws-credentials` | v6.3.1 | `45666896f5d8e0f10ae255413f3a4cdd03bdc8f5` |
+| `docker/setup-buildx-action` | v4.4.1 | `f87e5991a6d7451dcb8d9637bfbc97413f497069` |
+| `aquasecurity/trivy-action` | v0.36.0 | `ed142fd0673e97e23eac54620cfb913e5ce36c25` |
+| `sigstore/cosign-installer` | v4.1.4 | `881c63bd87e38389154debd8331404ce7ca8a3ab` |
+| `hashicorp/setup-terraform` | v4.0.1 | `dfe3c3f87815947d99a8997f908cb6525fc44e9e` |
+| `github/codeql-action` (init, analyze) | codeql-bundle-v2.27.6 | `38112626f97ac1fd7acf3df7ebca51f4677c1b38` |
+| `golangci/golangci-lint-action` | v9.3.0 | `ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a` |
+| `zaproxy/action-baseline` | v0.15.0 | `de8ad967d3548d44ef623df22cf95c3b0baf8b25` |
+
+Resolved read-only, and reproducible:
+
+```bash
+gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq '.object.sha'
+```
+
+Three of these publish **annotated** tags — `aquasecurity/trivy-action`,
+`golangci/golangci-lint-action` and `zaproxy/action-baseline` — so `refs/tags/<v>` names a tag
+object, not a commit. Pinning the tag object's SHA pins something `uses:` cannot resolve, which is a
+confusing failure, so the dereferenced commit is what the table holds. `git ls-remote` shows both
+and is the least surprising way to get it right:
+
+```bash
+git ls-remote --tags https://github.com/aquasecurity/trivy-action.git | grep v0.36.0
+# a9c7b0f...  refs/tags/v0.36.0        <- the annotated tag object
+# ed142fd...  refs/tags/v0.36.0^{}     <- the commit, which is what gets pinned
+```
+
+Actions are also kept to the smallest set that does the job. `crane` is installed from its release
+archive against a published checksum rather than through a third-party setup action: one fewer
+third party with access to a job that holds a cloud session, and the thing trusted is a hash.
+
+## Container images
+
+| Image | Tag shown | Digest |
+| --- | --- | --- |
+| Dockerfile frontend | `docker/dockerfile:1.20` | `sha256:26147acbda4f14c5add9946e2fd2ed543fc402884fd75146bd342a7f6271dc1d` |
+| builder | `golang:1.26-alpine` | `sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab` |
+| runtime | `gcr.io/distroless/static-debian12:nonroot` | `sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab` |
+
+The tag column is for humans; the digest selects the bytes. Resolved read-only against the registry
+API, which is also how a renewal is done:
+
+```bash
+# Docker Hub needs an anonymous token first
+token=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/golang:pull" | jq -r .token)
+curl -sI -H "Authorization: Bearer $token" \
+  -H 'Accept: application/vnd.oci.image.index.v1+json' \
+  https://registry-1.docker.io/v2/library/golang/manifests/1.26-alpine | grep -i docker-content-digest
+```
+
+The service image itself is never referenced by tag anywhere that matters: the GitOps overlay pins
+`@sha256:`, and the pipeline asserts the digest it pushed is the digest it built.
+
+## CI tooling
+
+| Tool | Pin | How it is verified |
+| --- | --- | --- |
+| `crane` (google/go-containerregistry) | v0.22.1 | release archive checked against `sha256:0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0`, published in that release's `checksums.txt` |
+| Trivy | via `trivy-action` v0.36.0 | the action pins the Trivy version it installs |
+| cosign | via `cosign-installer` v4.1.4 | the installer verifies its own download |
+| golangci-lint | v2.15.0, named in `validate.yml` | the action verifies the checksum of the release it downloads |
+| CodeQL | bundle v2.27.6 | pinned by the action's commit, which pins the bundle |
+| ZAP | the image the baseline action ships | pinned by the action's commit |
+
 ## Still open
 
 Not yet written, so not yet pinned. Listed here so the gap is visible rather than discovered:
 
-- **GitHub Actions** — every `uses:` must be a 40-character commit SHA with the version in a trailing
-  comment. No tags, no majors.
-- **Container base images** — `FROM` by `@sha256:` digest, for both build and runtime stages.
 - **Add-on charts** — Gatekeeper, Ratify, External Secrets, Argo Rollouts, trivy-operator,
   VictoriaMetrics: chart version plus OCI digest where the registry provides one.
-- **CI tooling** — Trivy, cosign and the Terraform runner image, by digest.
+- **The Terraform runner image** in `terraform.yml`, by digest.
+- **`.terraform.lock.hcl`**, as above: the one pin that cannot be written by hand.
 
 ## Verifying the pins
 
 ```bash
-# every action pinned to a SHA (expect no output once workflows exist)
-grep -rn 'uses:' .github/workflows/ | grep -vE '@[0-9a-f]{40}'
+# every action pinned to a SHA (expect no output). Anchored, so it does not
+# match the copy of this pattern inside validate.yml's own pin check.
+grep -rnE '^[[:space:]]*-?[[:space:]]*uses:' .github/ | grep -vE '@[0-9a-f]{40}|uses: \./'
 
 # every module source pinned to a SHA
 grep -rn 'source *= *"git::' tf/ | grep -vE '\?ref=[0-9a-f]{40}'
 
 # every image pinned to a digest
-grep -rnE '^(FROM|  *image:)' app/ gitops/ | grep -v '@sha256:'
+grep -rnE '^(# syntax=|FROM|  *image:)' app/ gitops/ | grep -v '@sha256:'
 ```

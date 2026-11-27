@@ -23,7 +23,14 @@ stack — so staging mirrors production by construction rather than by review di
 | `tf/s3_state/` | one-time bootstrap of an account's state bucket — a root, not a module, because it exists to break a cycle; the only Terraform a human runs |
 | `charts/platform/` | the single ArgoCD chart: AppProject + root Application + add-ons + ApplicationSet |
 | `docs/decisions/` | decision records for the choices worth challenging |
+| `app/` | the checkout service: `/healthz`, `/readyz`, `/version`, `/metrics`, `/api/checkout`. Standard library only, digest-pinned Dockerfile |
+| `.github/workflows/` | `ci.yml` (main and tags only), `deploy.yml` (per-environment, called twice), `validate.yml` (every check, on pull requests and main), `commit-signatures.yml`, `rollback.yml` |
+| `.github/actions/` | the shared pieces: `build-image` (build + scan) and `ecr-session` (OIDC + crane + registry login) |
+| `.github/rulesets/` | the repository's own protections as JSON, with the reasoning — and the one gap GitHub cannot express — in `.github/rulesets/README.md` |
+| `.github/CODEOWNERS` | who has to approve what. Only load-bearing because the ruleset requires it |
+| `scripts/` | the pipeline's logic, out of YAML: `healthgate.sh`, `gitops-set-image.sh`, `gitops-commit-file.sh`, `app-fqdn.sh`, `rollback.sh` |
 | `docs/part1-terraform-bugs.md` | Part 1: the eight defects, what each caused, and the fix |
+| `docs/part3-pipeline-debug.md` | Part 3: two root causes, one derivative failure, and the corrected workflow |
 | `docs/supply-chain-pins.md` | every third-party pin, how it was resolved, and the exceptions |
 
 ## Key Decisions
@@ -103,7 +110,9 @@ modules own resources and hide which upstream module they wrap
 ([0006](docs/decisions/0006-interface-wrapper-modules.md)) · exactly two Helm releases, then ArgoCD
 owns the cluster ([0007](docs/decisions/0007-two-helm-releases-then-gitops.md)) · Terraform runs only
 in CI, because no human holds a credential that can change production
-([0008](docs/decisions/0008-terraform-runs-only-in-ci.md)).
+([0008](docs/decisions/0008-terraform-runs-only-in-ci.md)) · GitHub-hosted runners only, because CI
+is the part of a platform most likely to be compromised and therefore the last place to put a
+machine inside the VPC ([0009](docs/decisions/0009-github-hosted-runners.md)).
 
 ### Staging's deliberate weaknesses
 
@@ -266,9 +275,10 @@ whole point of [0001](docs/decisions/0001-one-stack-env-from-credentials.md).
 | Helm or Kubernetes provider reports an unknown host on a fresh account | the cluster does not exist yet | the two-phase apply above |
 | A merchant hostname sits `pending_validation` | the merchant has not pointed DNS at us yet | expected; it is surfaced rather than waited on, because Terraform cannot make someone else change their DNS |
 
-### How CI artifacts will flow into deploy
+### How CI artifacts flow into deploy
 
-Not implemented yet — this is the contract the Terraform layer already provides for it.
+Implemented in [`.github/workflows/`](.github/workflows). The summary below is the contract; the
+files carry the detail inline.
 
 Note what the pipeline does **not** do: read `terraform output`. There are no root outputs, because a
 pipeline cannot use them to discover the credentials it needs *in order to run* Terraform. The role
@@ -288,6 +298,15 @@ modules derive the same strings from the same inputs.
    Rollouts runs the canary and its analysis gates the progression.
 6. **Gate** production behind the GitHub Environment's approval *and* the SSM pause switch: if a cost
    guardrail set it to `false`, the promotion refuses.
+7. **Health-gate** each environment from outside, over the public hostname
+   (`scripts/healthgate.sh`): the new digest must appear, hold its error budget for the window, and
+   **still be serving at the end** — which is what distinguishes a completed rollout from a canary
+   that Argo Rollouts aborted underneath the pipeline.
+8. **Record** the digest as known-good only once that gate has passed, and **roll back** to that
+   record on failure — automatically from `deploy.yml`, or by hand with
+   `scripts/rollback.sh prod "<reason>"`. Rollback holds no cloud credentials and has no approval
+   gate, because a gate on the recovery path is a gate on the recovery; what keeps it safe is that
+   it can only return to a digest this environment has already run successfully.
 
 
 ## Verification
@@ -306,9 +325,22 @@ What has actually been checked, and how — since nothing has been run:
   v6 and v21 are both majors with renamed inputs.
 - **Provider schema read from the provider** for Cloudflare v5, because v4 examples do not work
   against it.
+- **Every workflow, action, chart value and ruleset parsed** with a YAML/JSON parser. That catches
+  syntax, not semantics — a misspelled key is still a misspelled key — so it is a floor, not a pass.
+- **Every shell script parsed** with `bash -n`, and every Go file with `gofmt -e`.
+- **Pin audit.** No `uses:` without a 40-character commit SHA, no `FROM` or `# syntax=` without a
+  digest, no `git::` module source without `?ref=<sha>`. The same three greps run as a blocking job
+  in `validate.yml`, so the promise in `docs/supply-chain-pins.md` is machine-enforced rather than
+  aspirational.
+- **Cross-reference check.** Every `scripts/*.sh`, every local composite action and every reusable
+  workflow referenced from `.github/` resolves to a file that exists. The remaining forward
+  references all point at `gitops/`, and they are listed under
+  [What is not built yet](#what-is-not-built-yet).
 
-Not yet verified, and it matters: `terraform fmt`, `terraform validate`, any `plan`, and the
-acyclicity of the `default_tags` alias pattern ([0003](docs/decisions/0003-default-tags-via-alias.md)).
+Not yet verified, and it matters: `terraform fmt`, `terraform validate`, any `plan`, the acyclicity
+of the `default_tags` alias pattern ([0003](docs/decisions/0003-default-tags-via-alias.md)), and
+everything that needs a runner — the Go build and tests, the image build, both scanners, the DAST
+job and the `.golangci.yml` schema. The pipeline is written; it has never executed.
 Those are audit tiers T1, T2 and T4 — see the register below.
 
 ## Mock & Non-Execution Register
@@ -329,6 +361,12 @@ Undisclosed mocks are worse than disclosed ones, so here is all of it.
 | **ArgoCD GPG keys** | `gpg_public_keys = {}`, so `signatureKeys` enforcement cannot yet be satisfied | load the real key in the same change that turns enforcement on |
 | **`job_workflow_sha` pinning** | implemented, defaults to `null` | enable with the two-phase rotation, once break-glass exists |
 | **Break-glass access** | not designed. Terraform is CI-only and no human role exists | a human role under MFA whose use alerts, defined in `SECURITY.md` |
+| **GitHub Environment variables** | the pipeline reads `vars.AWS_DEPLOY_ROLE_ARN` and `vars.AWS_REGION` from the `staging` and `prod` GitHub Environments. They are not in the repository and cannot be: the role ARN contains an account id, and the Environment is what carries the approval gate | set them once per environment, together with the required reviewers on `prod` |
+| **Ruleset bypass for the deploy commit** | `bypass_actors` is empty in `.github/rulesets/main.json`, so as committed the pipeline's digest commit to `main` would be **refused**. Adding the Actions app as a bypass actor is all-or-nothing — GitHub cannot scope a bypass to a path — so the restriction that the pipeline only touches `gitops/apps/**/overlays/**` is enforced by the script and by `commit-signatures.yml` running on pushes, not by the platform. The full analysis is in [`.github/rulesets/README.md`](.github/rulesets/README.md) | a separate GitOps repository, where the pipeline's write access is to a repository containing nothing else |
+| **`.github/allowed-signers`** | holds `github-actions[bot]` and one `PLACEHOLDER` human login | the real platform team logins; an empty list fails the check closed rather than permitting everyone |
+| **CODEOWNERS teams** | `@zenith-ai/*` teams are placeholders and do not exist. GitHub **silently ignores** a CODEOWNERS entry naming a non-existent team, so these lines currently require nothing | create the teams; the ownership shape is what the file is for |
+| **Rulesets** | written as JSON, never applied — they are created by a human with admin through the API, deliberately not by a pipeline that would then be able to rewrite its own constraints | apply both, then confirm with `gh api .../rulesets/rule-suites` that they are actually blocking things |
+| **`.golangci.yml` and `.zap/rules.tsv`** | written, never run, so the linter set and the ZAP tuning are unverified against a real run | first green pipeline settles both; the ZAP rules file deliberately contains no suppressions |
 
 ### Not executed in this environment
 
@@ -336,13 +374,20 @@ By explicit constraint. Nothing below has been run, and no output from any of it
 anywhere in this repository as if it had been:
 
 `terraform fmt` · `terraform validate` · `terraform plan` · `terraform apply` ·
-`terraform providers lock` · `go build` · `go test` · `docker build` · `docker run` ·
-`curl /healthz` · `trivy image` · `trivy config` · `cosign sign` · `helm template` ·
-`kubectl apply` · ArgoCD sync
+`terraform providers lock` · `go build` · `go test` · `golangci-lint` · `docker build` ·
+`docker run` · `curl /healthz` · `trivy image` · `trivy config` · `cosign sign` ·
+`zap-baseline` · CodeQL · `helm template` · `helm lint` · `kubectl apply` · ArgoCD sync
 
-Consequences, stated plainly: the HCL is unverified by a parser, **formatting has certainly drifted**,
-and there are no plan artifacts. The checks listed under [Verification](#verification) are what
-stands in for them.
+One exception, disclosed rather than buried: **`gofmt -e -l -w app/`** was run, on this repository's
+own Go files only. It is a formatter and a parser — it does not resolve a dependency, execute the
+program or reach the network — and it means the Go code is at least known to parse. Nothing else in
+the list above was run, and no output from any of it is reproduced anywhere in this repository as if
+it had been.
+
+Consequences, stated plainly: the HCL is unverified by a parser, **Terraform formatting has
+certainly drifted**, the YAML is schema-unvalidated beyond parsing (every workflow and manifest was
+parsed with a YAML parser, which catches syntax but not a wrong key name), and there are no plan
+artifacts. The checks listed under [Verification](#verification) are what stands in for them.
 
 Audit tiers that would close the gap, each approvable on its own: **T1** `fmt -check` (local binary,
 no network) · **T2** `init -backend=false` + `validate` + `providers lock` (downloads the three
@@ -359,13 +404,15 @@ running the thing.
 
 | Brief | Missing |
 | --- | --- |
-| Part 3 — pipeline debug | `docs/part3-pipeline-debug.md` |
-| Part 4 — GitOps promotion | `.github/workflows/` (ci, terraform, PR signature verification, rollback), `.github/rulesets/`, `CODEOWNERS`, every `gitops/` path the chart references, `policy/` (Gatekeeper + Ratify), `scripts/rollback.sh` |
+| Part 4 — GitOps promotion | every `gitops/` path the chart and the pipeline reference: `gitops/platform/{namespaces,gatekeeper,ratify,external-secrets,trivy-operator,argo-rollouts,observability}` and `gitops/apps/checkout/{base,overlays/{staging,prod}}` — including the Rollout, the AnalysisTemplate and the overlay files the pipeline writes to. Also `policy/` (Gatekeeper constraint templates + Ratify), and `.github/workflows/terraform.yml` |
 | Part 5 — observability, security, cost | `dashboards.md`, `SECURITY.md`, `COST_NOTES.md`, `observability/` |
 | Part 6 — backups, DR, on-call | `ON-CALL.md` |
-| Demo service | `app/` — Go service with `/healthz` and a digest-pinned Dockerfile |
 | Optional | the six technical questions |
 
-Comments in the Terraform code already point at `SECURITY.md`, `COST_NOTES.md` and the workflow
-files. Those references are dead until those files land, which is tracked above rather than left for
+The forward references are deliberate and are all in one direction: the pipeline and the chart name
+paths under `gitops/` that do not exist yet. Specifically, `scripts/app-fqdn.sh` reads the Ingress
+host from `gitops/apps/checkout/overlays/<env>/ingress.yaml`, `scripts/gitops-set-image.sh` patches
+that overlay's `kustomization.yaml`, and `deploy.yml` writes `known-good.json` beside it. Until those
+land, the pipeline is complete and the thing it deploys is not. Comments in the Terraform code
+likewise point at `SECURITY.md` and `COST_NOTES.md`. All of it is tracked here rather than left for
 a reviewer to trip over.
