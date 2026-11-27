@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -26,7 +27,11 @@ const testDigest = "sha256:11111111111111111111111111111111111111111111111111111
 func newTestServer(t *testing.T) (*server, http.Handler) {
 	t.Helper()
 
-	app := &server{log: discardLogger(), metrics: newMetrics(testDigest)}
+	app := &server{
+		log:     discardLogger(),
+		metrics: newMetrics(testDigest),
+		tenants: newTenancy(discardLogger()),
+	}
 	app.ready.Store(true)
 
 	mux := http.NewServeMux()
@@ -109,6 +114,77 @@ func TestCheckoutValidates(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The binding between the host a request arrived on and the merchant it claims
+// to be. What it protects against is one merchant -- or one merchant's broken
+// integration -- acting for another through the edge. What it is not is
+// authentication: r.Host is chosen by whoever can reach the origin, which is
+// why main.go states the trust assumption next to the check rather than in a
+// commit message.
+func TestCheckoutBindsMerchantIDToTheHost(t *testing.T) {
+	// Deliberately messy configuration: mixed case, a port, and whitespace
+	// around the separator. All three arrive in the wild and all three are
+	// bypasses if the host is not normalised before it is compared.
+	t.Setenv("TENANT_HOSTS", "checkout.merchant-one.example=merchant-one, CHECKOUT.Merchant-Two.example:443 = merchant-two")
+	t.Setenv("SHARED_HOSTS", "api.zenith-ai.example,origin-api.zenith-ai.example")
+
+	_, h := newTestServer(t)
+
+	for _, tc := range []struct {
+		name     string
+		host     string
+		merchant string
+		want     int
+	}{
+		{"own hostname, own id", "checkout.merchant-one.example", "merchant-one", http.StatusCreated},
+		{"own hostname, someone else's id", "checkout.merchant-one.example", "merchant-two", http.StatusForbidden},
+		{"second tenant, own id", "checkout.merchant-two.example", "merchant-two", http.StatusCreated},
+		{"host is normalised before comparing", "CHECKOUT.Merchant-One.EXAMPLE.:443", "merchant-one", http.StatusCreated},
+		{"unknown host", "attacker.example", "merchant-one", http.StatusForbidden},
+
+		// The shared hostnames serve every merchant, so they carry no tenant
+		// identity and nothing can be bound to them. This case asserts the
+		// documented gap rather than hiding it: it is where request
+		// authentication belongs, and there is none.
+		{"shared hostname is not bound", "api.zenith-ai.example", "merchant-two", http.StatusCreated},
+		{"saas fallback origin is not bound", "origin-api.zenith-ai.example", "merchant-one", http.StatusCreated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"merchant_id":%q,"amount_cents":1250,"currency":"EUR"}`, tc.merchant)
+			req := httptest.NewRequest(http.MethodPost, "/api/checkout", strings.NewReader(body))
+			// Set directly rather than through the URL: the Host header is the
+			// input under test, and url.Parse is allowed to tidy a URL's host.
+			req.Host = tc.host
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != tc.want {
+				t.Fatalf("POST /api/checkout as %q on host %q = %d, want %d", tc.merchant, tc.host, rec.Code, tc.want)
+			}
+		})
+	}
+}
+
+// Unconfigured means unenforced, and that is a decision rather than an
+// accident: a local run and the DAST job have no edge in front of them and no
+// merchant hostnames to map. The cost is that an overlay which forgets
+// TENANT_HOSTS silently accepts any merchant_id, which is why main() warns
+// about it at startup. This test pins the behaviour so the warning and the
+// behaviour cannot drift apart.
+func TestCheckoutWithoutTenantConfigAcceptsAnyMerchant(t *testing.T) {
+	_, h := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/checkout", strings.NewReader(`{"merchant_id":"anyone","amount_cents":1,"currency":"EUR"}`))
+	req.Host = "whatever.example"
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/checkout with no tenant config = %d, want 201", rec.Code)
 	}
 }
 

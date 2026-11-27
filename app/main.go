@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"maps"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -52,8 +53,21 @@ var buildDigest = os.Getenv("IMAGE_DIGEST")
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	app := &server{log: log, metrics: newMetrics(buildDigest)}
+	app := &server{
+		log:     log,
+		metrics: newMetrics(buildDigest),
+		tenants: newTenancy(log),
+	}
 	app.ready.Store(true)
+
+	if !app.tenants.configured() {
+		// With no host-to-merchant mapping there is nothing to bind a checkout
+		// to, so every merchant_id is accepted -- the right default for a local
+		// run and the wrong one in a cluster. One warn line at startup is the
+		// cheapest way for "the overlay forgot TENANT_HOSTS" to be visible in
+		// the pod's first log line rather than during an incident.
+		log.Warn("tenant binding disabled: neither TENANT_HOSTS nor SHARED_HOSTS is set, so POST /api/checkout accepts any merchant_id")
+	}
 
 	mux := http.NewServeMux()
 
@@ -136,6 +150,7 @@ func main() {
 type server struct {
 	log     *slog.Logger
 	metrics *metrics
+	tenants *tenancy
 	ready   atomic.Bool
 }
 
@@ -145,17 +160,73 @@ type checkoutRequest struct {
 	Currency    string `json:"currency"`
 }
 
+const (
+	// A merchant id is compared, logged and echoed back. Bounding it bounds all
+	// three; an unbounded free-text field in a money path is a 64 KiB log line
+	// waiting to be written.
+	merchantIDMaxLen = 64
+)
+
 // The one business endpoint, enough to carry the SLOs in dashboards.md: it
 // validates, it can fail, and it has latency.
 func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
+	// Tenant binding, and the trust assumption it rests on, stated plainly
+	// because the check is worth exactly what the assumption is worth.
+	//
+	// r.Host is whatever reached this process. Cloudflare and the ALB pass it
+	// through, and the ALB is internet-facing and reachable directly -- recorded
+	// in gitops/apps/checkout/base/ingress.yaml as the largest gap in this
+	// design -- so an attacker who finds the ALB's hostname chooses this value.
+	// What the binding therefore does is stop one merchant, or a bug in one
+	// merchant's integration, from acting for another through the edge. What it
+	// is not is authentication, and calling it that would be the dangerous
+	// part: until the origin only accepts traffic from the edge and the edge
+	// normalises Host, this is defence in depth and nothing more.
+	//
+	// The extension point, named so it is not mistaken for something that
+	// exists: real authentication belongs immediately below this block, as a
+	// check of a per-merchant credential presented by the caller -- an mTLS
+	// client certificate, or a signed token whose subject is the merchant --
+	// resolved to a merchant id that then takes precedence over the host. It is
+	// not implemented because there is nowhere in this repository to keep or
+	// rotate such a credential, and inventing one would imply infrastructure
+	// the assessment does not build.
+	host := normaliseHost(r.Host)
+	boundMerchant, served := s.tenants.resolve(host)
+	if !served {
+		// A host this service was never configured to serve. 403 rather than
+		// 404: the request reached the right service and was refused, and a 404
+		// would read as "the route is gone" to whoever is debugging the edge.
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this host is not served by this service"})
+		return
+	}
+
 	var req checkoutRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed request body"})
 		return
 	}
 
-	if req.MerchantID == "" || req.AmountCents <= 0 || len(req.Currency) != 3 {
+	if !validMerchantID(req.MerchantID) || req.AmountCents <= 0 || len(req.Currency) != 3 {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "merchant_id, amount_cents and a 3-letter currency are required"})
+		return
+	}
+
+	// An empty boundMerchant means the host serves every merchant -- the public
+	// API name and the Cloudflare for SaaS fallback origin both do -- so it
+	// carries no tenant identity and there is nothing to compare against. That
+	// is the gap the extension point above describes, not an oversight.
+	if boundMerchant != "" && req.MerchantID != boundMerchant {
+		// Both values are shape-checked above and the handler writes JSON, so
+		// neither can forge a log line. Logged at warn because a request
+		// carrying another merchant's id is either a broken integration or an
+		// attempt, and both are worth seeing without turning on debug logging.
+		s.log.Warn("checkout rejected: merchant_id does not match the host",
+			"host", host,
+			"host_merchant", boundMerchant,
+			"claimed_merchant", req.MerchantID,
+		)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "merchant_id does not match the host this request arrived on"})
 		return
 	}
 
@@ -169,6 +240,123 @@ func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
 		"merchant_id": req.MerchantID,
 		"revision":    buildRevision,
 	})
+}
+
+// A shape check, not a lookup: this service has no merchant directory, and
+// pretending otherwise in a function name is how a reviewer ends up believing
+// the id was verified.
+func validMerchantID(id string) bool {
+	if id == "" || len(id) > merchantIDMaxLen {
+		return false
+	}
+	for _, c := range []byte(id) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Tenancy
+//
+// Which merchant a request host is allowed to act for. Two environment
+// variables rather than one, because the two cases are genuinely different and
+// collapsing them would hide the second:
+//
+//	TENANT_HOSTS   comma-separated host=merchant_id pairs. A merchant's own
+//	               custom hostname -- tf/modules/edge issues a certificate per
+//	               merchant domain -- identifies exactly one merchant, so a
+//	               checkout arriving on it can be bound to that merchant.
+//
+//	SHARED_HOSTS   comma-separated hosts that serve every merchant: the public
+//	               API name and the Cloudflare for SaaS fallback origin. These
+//	               carry no tenant identity, so no binding can be derived from
+//	               them. They are listed anyway, because listing them is what
+//	               makes every *other* host a refusal.
+//
+// With neither set the binding is disabled entirely. That is the state the unit
+// tests and the DAST job run in -- neither has an edge in front of it -- and
+// main() warns about it at startup so the configured case is the only quiet one.
+// ---------------------------------------------------------------------------
+
+type tenancy struct {
+	byHost map[string]string
+	shared map[string]struct{}
+}
+
+func newTenancy(log *slog.Logger) *tenancy {
+	t := &tenancy{byHost: map[string]string{}, shared: map[string]struct{}{}}
+
+	for _, entry := range splitList(os.Getenv("TENANT_HOSTS")) {
+		rawHost, rawMerchant, ok := strings.Cut(entry, "=")
+		host, merchant := normaliseHost(rawHost), strings.TrimSpace(rawMerchant)
+		if !ok || host == "" || !validMerchantID(merchant) {
+			// Dropped, not fatal, and not silent. Dropping one entry makes one
+			// merchant's host unserved, which is a 403 for that merchant;
+			// refusing to start would take checkout down for every merchant
+			// because of a typo in one row. The warn line is what turns the
+			// first into something somebody notices.
+			log.Warn("ignoring malformed TENANT_HOSTS entry", "entry", entry)
+			continue
+		}
+		t.byHost[host] = merchant
+	}
+
+	for _, entry := range splitList(os.Getenv("SHARED_HOSTS")) {
+		if host := normaliseHost(entry); host != "" {
+			t.shared[host] = struct{}{}
+		}
+	}
+
+	return t
+}
+
+func (t *tenancy) configured() bool {
+	return len(t.byHost) > 0 || len(t.shared) > 0
+}
+
+// resolve answers two questions about a host: which merchant it binds a request
+// to ("" for a host that serves all of them), and whether this service was
+// configured to serve the host at all.
+func (t *tenancy) resolve(host string) (merchant string, served bool) {
+	if !t.configured() {
+		return "", true
+	}
+	if merchant, ok := t.byHost[host]; ok {
+		return merchant, true
+	}
+	if _, ok := t.shared[host]; ok {
+		return "", true
+	}
+	return "", false
+}
+
+// The Host header as a comparable name: lower case, no port, no trailing dot.
+//
+// Each of the three is a bypass if it is left out. "API.Zenith-AI.example",
+// "api.zenith-ai.example:443" and "api.zenith-ai.example." are one name to DNS
+// and to a browser, and all three would miss an exact-match lookup while
+// reaching exactly the same Ingress rule.
+func normaliseHost(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
+		h = hostOnly
+	}
+	return strings.TrimSuffix(h, ".")
+}
+
+func splitList(value string) []string {
+	var out []string
+	for _, field := range strings.Split(value, ",") {
+		if field = strings.TrimSpace(field); field != "" {
+			out = append(out, field)
+		}
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------
