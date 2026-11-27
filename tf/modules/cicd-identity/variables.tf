@@ -35,19 +35,35 @@ variable "workflows" {
     is pinned to these exact paths at the default branch, so a workflow added on
     a side branch cannot assume them even with the right environment.
 
+    A list per role, not a single path, because job_workflow_ref names the file
+    that *defines the job*, not the one the run started from. A job inside a
+    reusable workflow presents the reusable workflow's path, so a role used both
+    directly and through `uses:` has to trust both files. The deploy role is
+    exactly that case: deploy.yml publishes images, and ci.yml re-tags an
+    already-published digest when a release tag is pushed.
+
     Keyed by role so a third role is an entry here rather than a change to the
     resources below.
   EOT
-  type        = map(string)
+  type        = map(list(string))
 
   default = {
-    terraform = ".github/workflows/terraform.yml"
-    deploy    = ".github/workflows/ci.yml"
+    terraform = [".github/workflows/terraform.yml"]
+
+    deploy = [
+      ".github/workflows/deploy.yml", # per-environment publish, called by ci.yml
+      ".github/workflows/ci.yml",     # release tags, which only re-tag a digest
+    ]
   }
 
   validation {
-    condition     = alltrue([for path in var.workflows : startswith(path, ".github/workflows/")])
+    condition     = alltrue([for path in flatten(values(var.workflows)) : startswith(path, ".github/workflows/")])
     error_message = "Workflow paths must start with .github/workflows/."
+  }
+
+  validation {
+    condition     = alltrue([for paths in values(var.workflows) : length(paths) > 0])
+    error_message = "Every role must trust at least one workflow file; an empty list would trust none and the role would be unusable."
   }
 
   validation {

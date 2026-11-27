@@ -10,6 +10,8 @@
 #   sub               = repo:ORG/REPO:environment:<env>   (requires a GitHub
 #                       Environment, which is what carries the approval gate)
 #   job_workflow_ref  = ORG/REPO/.github/workflows/<file>@refs/heads/<branch>
+#                       (the file that defines the job, which for a reusable
+#                       workflow is the reusable one -- not the entrypoint)
 #   job_workflow_sha  = <commit>                          (optional, see below)
 #
 # The sub pin on `environment:` is the load-bearing one for approvals: a job
@@ -22,8 +24,8 @@ locals {
   oidc_host = "token.actions.githubusercontent.com"
 
   workflow_refs = {
-    for role, path in var.workflows :
-    role => "${var.repository}/${path}@refs/heads/${var.default_branch}"
+    for role, paths in var.workflows :
+    role => [for path in paths : "${var.repository}/${path}@refs/heads/${var.default_branch}"]
   }
 
   tags = merge(var.tags, { Component = "cicd-identity" })
@@ -78,12 +80,17 @@ data "aws_iam_policy_document" "trust" {
       values   = ["repo:${var.repository}:environment:${var.env}"]
     }
 
-    # The exact workflow file. Without this, any workflow in the repository that
-    # can reach the environment can assume the role.
+    # The exact workflow file, or files. Without this, any workflow in the
+    # repository that can reach the environment can assume the role.
+    #
+    # StringEquals against a list is an OR, which is what makes a role usable
+    # from more than one workflow without widening anything else -- and the
+    # claim names the file that defines the job, so a reusable workflow is its
+    # own entry. See the variable's description.
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_host}:job_workflow_ref"
-      values   = [each.value]
+      values   = each.value
     }
 
     # The exact bytes of that file, when pinning is enabled.
@@ -105,7 +112,7 @@ data "aws_iam_policy_document" "trust" {
 
 resource "aws_iam_role" "terraform_exec" {
   name                 = "${var.name}-terraform-exec"
-  description          = "Applies the platform stack from ${var.workflows["terraform"]}"
+  description          = "Applies the platform stack from ${join(", ", var.workflows["terraform"])}"
   assume_role_policy   = data.aws_iam_policy_document.trust["terraform"].json
   max_session_duration = 3600
   tags                 = local.tags
@@ -306,7 +313,7 @@ resource "aws_iam_role_policy" "terraform_exec" {
 # pipeline never needs cluster credentials at all.
 resource "aws_iam_role" "deploy" {
   name                 = "${var.name}-deploy"
-  description          = "Pushes signed images from ${var.workflows["deploy"]}"
+  description          = "Pushes signed images from ${join(", ", var.workflows["deploy"])}"
   assume_role_policy   = data.aws_iam_policy_document.trust["deploy"].json
   max_session_duration = 3600
   tags                 = local.tags

@@ -14,6 +14,6 @@ output "deploy_role_arn" {
 }
 
 output "trusted_workflow_refs" {
-  description = "The job_workflow_ref values each role trusts, surfaced so CI can assert the workflows it runs are the ones IAM expects."
+  description = "The job_workflow_ref values each role trusts, by role, surfaced so CI can assert the workflows it runs are the ones IAM expects."
   value       = local.workflow_refs
 }
