@@ -84,21 +84,34 @@ locals {
   noncurrent_keep_days = 90
   access_log_keep_days = 365
 
-  # Break-glass fence for the bucket policy, deliberately empty on a first
-  # apply.
+  # The fence for the state bucket's policy. Who may read the full map of this
+  # platform's infrastructure, which is what a state file is.
   #
-  # State now lives in the same account as the workload, so the account boundary
-  # is no longer keeping other roles away from it -- this list is what does.
-  # Populate it on a second apply, once the exec role exists:
+  # This used to be an empty list with a comment saying to populate it on a
+  # second apply once the exec role existed -- and an empty list switched the
+  # DenyEveryoneOutsideAllowedPrincipals statement off entirely, because the
+  # statement was generated only when the list was non-empty. So the control
+  # read as "a fence, not yet configured" and behaved as "every principal in the
+  # account may read state", which is the worst of the three available
+  # behaviours: no fence, a fence, or a fence that looks present and is not.
   #
-  #   allowed_principal_arns = [
-  #     "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.prefix}-<env>-terraform-exec",
-  #     "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.prefix}-break-glass",
-  #   ]
+  # The premise of the deferral was also wrong. These are ArnLike *conditions*,
+  # not Principal elements: IAM validates that a principal exists when it is
+  # named as a principal, and does not when it is named in a condition. A
+  # pattern for a role that does not exist yet is simply a pattern nothing
+  # matches, and it starts matching the moment the role is created. There was
+  # never a first apply this had to be empty for.
   #
-  # Setting it before the exec role exists locks the bucket against the pipeline
-  # that has to use it.
-  allowed_principal_arns = []
+  # So it is derived, it cannot be empty (the bucket policy carries a
+  # precondition saying so), and it is a pattern for the exec role rather than
+  # an ARN because this stack is applied against an account without being told
+  # which environment the account is -- that derivation belongs to the platform
+  # stack. `${local.prefix}-*-terraform-exec` matches one role per environment
+  # and the environments are in different accounts, so in any given account it
+  # matches exactly one.
+  allowed_principal_arns = concat(local.recovery_principal_arns, [
+    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.prefix}-*-terraform-exec",
+  ])
 }
 
 # ---------------------------------------------------------------------------
@@ -278,31 +291,85 @@ data "aws_iam_policy_document" "state" {
     }
   }
 
-  # Only written when the fence is populated, because an empty allow-list would
-  # lock the bucket against the only principals that could unlock it.
-  dynamic "statement" {
-    for_each = length(local.allowed_principal_arns) == 0 ? [] : [1]
+  # Always written. State is the full map of this platform -- every subnet,
+  # every role name, every resource attribute a provider decided to persist --
+  # and in an account where the workload also lives, the account boundary is no
+  # longer what keeps other principals away from it. This statement is.
+  #
+  # No service principal writes to this bucket (its access logs are delivered to
+  # a different bucket, which has its own policy), so the fence needs no
+  # aws:PrincipalServiceName escape of the kind the trail bucket's does. Adding
+  # replication or S3 Inventory later would mean adding one -- noted because the
+  # symptom is a service silently failing to write.
+  statement {
+    sid     = "DenyEveryoneOutsideAllowedPrincipals"
+    effect  = "Deny"
+    actions = ["s3:*"]
 
-    content {
-      sid     = "DenyEveryoneOutsideAllowedPrincipals"
-      effect  = "Deny"
-      actions = ["s3:*"]
+    resources = [
+      aws_s3_bucket.state.arn,
+      "${aws_s3_bucket.state.arn}/*",
+    ]
 
-      resources = [
-        aws_s3_bucket.state.arn,
-        "${aws_s3_bucket.state.arn}/*",
-      ]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
 
-      principals {
-        type        = "*"
-        identifiers = ["*"]
-      }
+    condition {
+      test     = "ArnNotLike"
+      variable = "aws:PrincipalArn"
+      values   = local.allowed_principal_arns
+    }
+  }
 
-      condition {
-        test     = "ArnNotLike"
-        variable = "aws:PrincipalArn"
-        values   = local.allowed_principal_arns
-      }
+  # GOVERNANCE mode's gap, closed from the resource side.
+  #
+  # The Object Lock configuration above is GOVERNANCE, which is bypassable: a
+  # principal holding s3:BypassGovernanceRetention deletes a locked version with
+  # one extra header. The exec role's own deny boundary refuses that action, but
+  # an identity policy is only as good as the identity it is attached to, and the
+  # escalation this platform was open to was precisely "become a different
+  # identity in the same account". A resource policy has no such gap: it applies
+  # to a role created five minutes ago by a compromised pipeline exactly as it
+  # applies to the pipeline.
+  #
+  # Which is the answer to "GOVERNANCE or COMPLIANCE". COMPLIANCE cannot be
+  # bypassed by anyone, including root, and also cannot be shortened, corrected
+  # or lifted -- on a bucket the backend writes a new version to on every single
+  # run, a wrong retention value would be unfixable storage, and the recovery
+  # path for a mistaken lock would be a new bucket and a migrated backend.
+  # GOVERNANCE plus a resource-side restriction on who may bypass gets the
+  # practical guarantee of COMPLIANCE while leaving the two identities that are
+  # supposed to be able to repair this account able to repair it. The residual
+  # risk is stated rather than hidden: the break-glass role and the root user
+  # can still erase state history, and the alarm on break-glass use in
+  # tf/modules/detection is what makes that visible rather than preventable.
+  statement {
+    sid    = "RestrictGovernanceBypassToRecoveryIdentities"
+    effect = "Deny"
+
+    actions = [
+      "s3:BypassGovernanceRetention",
+      "s3:PutObjectRetention",
+      "s3:PutObjectLegalHold",
+      "s3:PutBucketObjectLockConfiguration",
+    ]
+
+    resources = [
+      aws_s3_bucket.state.arn,
+      "${aws_s3_bucket.state.arn}/*",
+    ]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "ArnNotLike"
+      variable = "aws:PrincipalArn"
+      values   = local.recovery_principal_arns
     }
   }
 }
@@ -311,4 +378,16 @@ resource "aws_s3_bucket_policy" "state" {
   bucket     = aws_s3_bucket.state.id
   policy     = data.aws_iam_policy_document.state.json
   depends_on = [aws_s3_bucket_public_access_block.state]
+
+  # The fence is derived and cannot currently be empty. The precondition is for
+  # the edit that makes it empty anyway: with the statement now generated
+  # unconditionally, an empty list would deny every principal rather than none
+  # of them, so this fails the plan instead of producing a bucket that only AWS
+  # Support can open.
+  lifecycle {
+    precondition {
+      condition     = length(local.allowed_principal_arns) > 0
+      error_message = "The state bucket fence is empty. An empty fence now denies every principal, including the pipeline and the break-glass role -- populate local.allowed_principal_arns."
+    }
+  }
 }
