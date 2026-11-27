@@ -98,6 +98,27 @@ variable "public_access_cidrs" {
   }
 }
 
+variable "enable_regional_ebs_encryption_default" {
+  description = <<-EOT
+    Require EBS encryption by default for every volume created in this account
+    and region.
+
+    On by default, because it is the one control this module has over EKS Auto
+    Mode node volumes: those nodes launch from launch templates AWS owns, where
+    there is no `encrypted = true` to set. The managed node group declares its
+    own encryption explicitly and does not depend on this.
+
+    It is deliberately a wide setting, and it is wide in the safe direction --
+    the failure mode of "something in this account created an unencrypted
+    volume" is worse than the failure mode of "something in this account got
+    encryption it did not ask for". Turn it off only if the account already
+    manages this setting somewhere else, because two owners of one regional
+    toggle is drift with a 24-hour feedback loop.
+  EOT
+  type        = bool
+  default     = true
+}
+
 variable "auto_mode_node_pools" {
   description = <<-EOT
     EKS Auto Mode node pools to enable. Auto Mode is AWS-operated Karpenter:
