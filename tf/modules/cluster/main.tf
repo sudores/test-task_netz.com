@@ -86,6 +86,14 @@ module "eks" {
   name               = var.name
   kubernetes_version = var.kubernetes_version
 
+  # Carried by the cluster role, the Auto Mode node role and every managed node
+  # group's role. Three separate arguments because upstream creates three
+  # separate roles; the pipeline's boundary conditions iam:CreateRole on this
+  # policy, so a role upstream creates without it fails the apply. Names
+  # verified against this module's variables.tf at the pinned ref, not assumed.
+  iam_role_permissions_boundary      = var.permissions_boundary_arn
+  node_iam_role_permissions_boundary = var.permissions_boundary_arn
+
   vpc_id                   = var.vpc_id
   subnet_ids               = var.subnet_ids
   control_plane_subnet_ids = var.control_plane_subnet_ids
@@ -230,6 +238,8 @@ module "eks" {
 
       labels = group.labels
       taints = group.taints
+
+      iam_role_permissions_boundary = var.permissions_boundary_arn
 
       # Bottlerocket splits its storage: /dev/xvda holds the read-only OS image
       # and is small by design, /dev/xvdb holds container images and writable

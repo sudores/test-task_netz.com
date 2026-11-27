@@ -111,6 +111,13 @@ module "cluster" {
 
   name = local.name
 
+  # Every IAM role in this stack carries the boundary cicd-identity creates,
+  # including the three the upstream EKS module creates. Not a cycle: the
+  # boundary is a standalone managed policy, so cicd-identity needs nothing
+  # from the cluster to produce it, while the cluster already depends on that
+  # module for its administrator ARN below.
+  permissions_boundary_arn = module.cicd_identity.permissions_boundary_policy_arn
+
   # 1.35 is in standard support until 2027-03-27. 1.34 leaves standard support
   # on 2026-12-02, which would put a new cluster onto extended support -- and
   # its higher control-plane rate -- within days of being built.
@@ -248,6 +255,8 @@ module "secrets" {
   name              = local.name
   oidc_provider_arn = module.cluster.oidc_provider_arn
 
+  permissions_boundary_arn = module.cicd_identity.permissions_boundary_policy_arn
+
   # A deleted staging secret should be recreated, not recovered.
   recovery_window_days = { prod = 30, staging = 7 }[local.env]
 }
@@ -259,6 +268,8 @@ module "merchant_assets" {
 
   name              = local.name
   oidc_provider_arn = module.cluster.oidc_provider_arn
+
+  permissions_boundary_arn = module.cicd_identity.permissions_boundary_policy_arn
 
   noncurrent_version_retention_days = { prod = 90, staging = 14 }[local.env]
   access_log_bucket                 = module.guardrails.log_bucket_name

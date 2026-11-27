@@ -77,6 +77,7 @@ data "aws_iam_policy_document" "operator_trust" {
 }
 
 resource "aws_iam_role" "operator" {
+  permissions_boundary = var.permissions_boundary_arn
   name                 = "${var.name}-secrets-operator"
   description          = "External Secrets Operator: read platform secrets"
   assume_role_policy   = data.aws_iam_policy_document.operator_trust.json

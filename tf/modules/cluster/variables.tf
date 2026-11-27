@@ -230,3 +230,23 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "permissions_boundary_arn" {
+  description = <<-EOT
+    Permissions boundary attached to every IAM role this module creates.
+
+    Required rather than optional-with-a-null-default, deliberately. The
+    pipeline role's own boundary conditions iam:CreateRole on the new role
+    carrying this exact policy, so a module that quietly skipped it would not
+    create a role with slightly less protection -- it would fail the apply at
+    CreateRole, part-way through, which is how half-built infrastructure
+    happens. Making it required moves that failure to plan time, where it is a
+    missing argument rather than an AccessDenied mid-run.
+  EOT
+  type = string
+
+  validation {
+    condition     = can(regex("^arn:aws:iam::[0-9]{12}:policy/", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be an IAM policy ARN."
+  }
+}

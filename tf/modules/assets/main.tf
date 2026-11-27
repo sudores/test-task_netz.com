@@ -221,6 +221,7 @@ data "aws_iam_policy_document" "irsa" {
 }
 
 resource "aws_iam_role" "assets_reader" {
+  permissions_boundary = var.permissions_boundary_arn
   name                 = "${var.name}-assets-reader"
   description          = "Read-only access to ${local.bucket_name} for ${var.service_account.namespace}/${var.service_account.name}"
   assume_role_policy   = data.aws_iam_policy_document.irsa.json
