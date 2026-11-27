@@ -40,7 +40,7 @@ locals {
   # Bucket names are global, so the account id is what makes this one unique.
   # The region is in it because a platform that grows into a second region needs
   # a second bucket there, not a cross-region dependency on this one.
-  bucket_name = "${local.prefix}-tfstate-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.name}"
+  bucket_name = "${local.prefix}-tfstate-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}"
   log_bucket  = "${local.bucket_name}-logs"
 
   # The identities that may reach this account's own history -- its state and

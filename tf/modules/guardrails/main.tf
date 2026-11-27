@@ -10,7 +10,7 @@ locals {
   # Derived, not passed: a caller that composes this name is a caller that can
   # compose a different one next time. Region is in it because bucket names are
   # global and this platform may well run in two.
-  log_bucket_name = "${var.name}-logs-${data.aws_region.current.name}"
+  log_bucket_name = "${var.name}-logs-${data.aws_region.current.region}"
 
   tags = merge(var.tags, { Component = "guardrails" })
 }

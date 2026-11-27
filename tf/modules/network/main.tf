@@ -123,7 +123,7 @@ module "vpc" {
 # gateway entirely. There is no reason not to have this in every VPC.
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = module.vpc.vpc_id
-  service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
+  service_name      = "com.amazonaws.${data.aws_region.current.region}.s3"
   vpc_endpoint_type = "Gateway"
   # Including the isolated route tables is what makes S3 reachable from subnets
   # that have no egress at all.
@@ -163,7 +163,7 @@ resource "aws_vpc_endpoint" "ecr" {
   for_each = var.private_registry_endpoints ? toset(["api", "dkr"]) : toset([])
 
   vpc_id              = module.vpc.vpc_id
-  service_name        = "com.amazonaws.${data.aws_region.current.name}.ecr.${each.key}"
+  service_name        = "com.amazonaws.${data.aws_region.current.region}.ecr.${each.key}"
   vpc_endpoint_type   = "Interface"
   subnet_ids          = module.vpc.private_subnets
   security_group_ids  = [aws_security_group.endpoints[0].id]

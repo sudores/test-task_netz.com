@@ -6,7 +6,7 @@ output "backend_config" {
   value = <<-HCL
     bucket       = "${aws_s3_bucket.state.id}"
     key          = "platform/terraform.tfstate"
-    region       = "${data.aws_region.current.name}"
+    region       = "${data.aws_region.current.region}"
     encrypt      = true
     kms_key_id   = "${aws_kms_alias.state.name}"
     use_lockfile = true
