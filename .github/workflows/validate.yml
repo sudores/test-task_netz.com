@@ -1,0 +1,472 @@
+# ---------------------------------------------------------------------------
+# Every check this repository knows how to run, over everything in it.
+#
+# It runs on pull requests and again on main, and that is deliberate: a pull
+# request validates a merge commit that does not exist yet, so the only way to
+# know main is green is to check main. The second run is also what catches the
+# semantic conflict -- two pull requests that each pass alone and break
+# together.
+#
+# Deployment is not here. ci.yml builds and promotes, and runs on main and tags
+# only, so nothing in this file can publish, sign or deploy anything. Every job
+# below is read-only, and that is why it is safe for this workflow to execute
+# code from a branch nobody has approved yet.
+#
+# The image build is shared with ci.yml through .github/actions/build-image, so
+# a pull request builds and scans the artifact exactly as merging it will. Two
+# copies of a build are two builds that eventually disagree.
+#
+#
+# Every job runs on a GitHub-hosted runner, pinned to ubuntu-24.04. That is a
+# security decision, not a default: CI is the part of a platform most likely to
+# be compromised -- it executes code it has not reviewed and holds credentials
+# for everything it deploys to -- so it runs on somebody else's disposable VM,
+# outside the network it deploys into, rather than on a self-hosted runner
+# sitting in the VPC with a reusable session on disk. Nothing here needs private
+# network access, and that is a consequence of the other decisions rather than
+# luck. Reasoning, costs and when to revisit:
+# docs/decisions/0009-github-hosted-runners.md.
+#
+# What is NOT in this file, and why: commit signature verification lives in
+# .github/workflows/commit-signatures.yml, on `pull_request_target`. A check
+# defined in a workflow that runs from the pull request's own branch can be
+# weakened by the pull request it is checking -- which makes it decoration. That
+# one check has to run from the base branch's definition, so it has its own
+# file. Everything else here is fail-open-safe: weakening it is a visible diff
+# that CODEOWNERS has to approve.
+# ---------------------------------------------------------------------------
+
+name: validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: validate-${{ github.ref }}
+  # A superseded pull-request run is cancelled; a run on main is not, because
+  # its result is the record of whether main was green at that commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  # -------------------------------------------------------------------------
+  # The service's own code.
+  # -------------------------------------------------------------------------
+  go:
+    name: go
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.mod
+
+      # gofmt as a gate, not a suggestion. Formatting arguments in review are
+      # pure cost, and the only way to end them is to make the tool the
+      # authority.
+      - name: gofmt
+        working-directory: app
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "${unformatted}" ]; then
+            echo "::error::not gofmt'd: ${unformatted}"
+            gofmt -d .
+            exit 1
+          fi
+
+      - name: vet
+        working-directory: app
+        run: go vet ./...
+
+      # -race because every bug this service can have that a test will not
+      # otherwise find is a data race: the metrics map and the readiness flag
+      # are touched by every request at once.
+      - name: test
+        working-directory: app
+        run: go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+
+      - name: coverage
+        working-directory: app
+        run: go tool cover -func=coverage.out | tail -1
+
+      # Linting, including gosec -- so the obvious SAST findings (unchecked
+      # errors, weak randomness, unsafe conversions) fail here in seconds
+      # rather than waiting for the CodeQL job. Configured in .golangci.yml.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: app
+
+  # -------------------------------------------------------------------------
+  # SAST.
+  # -------------------------------------------------------------------------
+  sast:
+    name: sast (codeql)
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      # Required to publish the SARIF into the repository's code-scanning view.
+      # A pull request from a fork does not get it, and CodeQL degrades to
+      # reporting in the job log rather than failing -- stated here because the
+      # alternative is somebody concluding the scan did not run.
+      security-events: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.mod
+
+      - name: initialise codeql
+        uses: github/codeql-action/init@38112626f97ac1fd7acf3df7ebca51f4677c1b38 # codeql-bundle-v2.27.6
+        with:
+          languages: go
+          # security-extended over the default: this service takes money-shaped
+          # input from the internet, and the default suite is tuned to keep
+          # false positives near zero rather than to find everything.
+          queries: security-extended
+
+      # Built explicitly rather than with autobuild. Autobuild guesses, and when
+      # it guesses wrong it analyses a partial build and reports nothing, which
+      # looks identical to a clean result.
+      - name: build
+        working-directory: app
+        run: go build ./...
+
+      - name: analyse
+        uses: github/codeql-action/analyze@38112626f97ac1fd7acf3df7ebca51f4677c1b38 # codeql-bundle-v2.27.6
+
+  # -------------------------------------------------------------------------
+  # Supply chain and shell.
+  # -------------------------------------------------------------------------
+  supply-chain:
+    name: supply chain
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Vulnerabilities, secrets and misconfiguration across the whole
+      # repository: Go, Terraform, Dockerfile, Kubernetes manifests, Helm
+      # charts. An IaC misconfiguration blocks a merge exactly as an image CVE
+      # does, which is the only way IaC findings ever actually get fixed.
+      - name: trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivy-config: .trivy.yaml
+
+      # docs/supply-chain-pins.md is a promise; this is the part of it a machine
+      # can keep. Everything third-party is pinned to an immutable identifier:
+      # actions to a commit, images to a digest, Terraform modules to a commit.
+      - name: every third-party reference is pinned
+        run: |
+          set -euo pipefail
+          failed=0
+
+          # Anchored at the start of the line, so this check does not match
+          # its own source: an unanchored grep for 'uses:' finds the pattern in
+          # this script and fails every run.
+          floating_actions="$(grep -rnE '^[[:space:]]*-?[[:space:]]*uses:' .github/ | grep -vE '@[0-9a-f]{40}|uses: \./' || true)"
+          if [ -n "${floating_actions}" ]; then
+            echo "::error::actions not pinned to a commit SHA:"
+            echo "${floating_actions}"
+            failed=1
+          fi
+
+          floating_images="$(grep -rnE '^(# syntax=|FROM )' app/ | grep -v '@sha256:' || true)"
+          if [ -n "${floating_images}" ]; then
+            echo "::error::images not pinned to a digest:"
+            echo "${floating_images}"
+            failed=1
+          fi
+
+          floating_modules="$(grep -rn 'source *= *"git::' tf/ | grep -vE '\?ref=[0-9a-f]{40}' || true)"
+          if [ -n "${floating_modules}" ]; then
+            echo "::error::Terraform modules not pinned to a commit SHA:"
+            echo "${floating_modules}"
+            failed=1
+          fi
+
+          exit "${failed}"
+
+      # Every script in here runs with a cloud session or a write token. The
+      # shell's failure modes are quiet by default, and shellcheck is the only
+      # thing that makes them loud.
+      - name: shellcheck
+        run: shellcheck --severity=style scripts/*.sh
+
+  # -------------------------------------------------------------------------
+  # Infrastructure as code.
+  # -------------------------------------------------------------------------
+  iac:
+    name: terraform and helm
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.11.4
+          # The plan output is posted by terraform.yml, which is the only
+          # workflow that may hold credentials. This job does not need the
+          # wrapper and should not have it.
+          terraform_wrapper: false
+
+      - name: fmt
+        run: terraform fmt -check -recursive -diff
+
+      # -backend=false: no credentials, no state, no S3. This validates that the
+      # configuration is internally consistent -- every reference resolves,
+      # every type matches, every module input exists. It cannot validate
+      # anything that depends on an API response, which is the documented cost
+      # of deriving the environment from credentials
+      # (docs/decisions/0001-one-stack-env-from-credentials.md).
+      #
+      # Each root is initialised separately because they are separate roots.
+      - name: validate
+        run: |
+          set -euo pipefail
+          for root in tf tf/s3_state; do
+            echo "::group::${root}"
+            terraform -chdir="${root}" init -backend=false -input=false
+            terraform -chdir="${root}" validate
+            echo "::endgroup::"
+          done
+
+      # The lock file is the only pin that cannot be written by hand, and it is
+      # not committed yet. Reported as a notice rather than a failure, because
+      # failing every pull request over a known, documented gap teaches people
+      # to ignore the check. It becomes a hard failure in the same change that
+      # commits the lock file.
+      - name: provider lock file
+        run: |
+          if [ -f tf/.terraform.lock.hcl ]; then
+            echo "lock file present"
+          else
+            echo "::notice::tf/.terraform.lock.hcl is not committed; providers are pinned by version only (docs/supply-chain-pins.md)"
+          fi
+
+      # Renders the chart with its own values and checks the result is valid
+      # YAML that Kubernetes would accept. `helm lint` catches the chart's own
+      # mistakes; templating catches the ones that only appear once values are
+      # applied, which is most of them.
+      - name: helm
+        run: |
+          set -euo pipefail
+          helm lint charts/platform
+          helm template platform charts/platform > "${RUNNER_TEMP}/rendered.yaml"
+          echo "rendered $(grep -c '^kind:' "${RUNNER_TEMP}/rendered.yaml") objects"
+
+      # The rendered output, scanned as Kubernetes manifests. Scanning the chart
+      # source would scan Go templates; scanning the render scans what the
+      # cluster is actually asked to run.
+      - name: scan the rendered manifests
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: ${{ runner.temp }}/rendered.yaml
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  # -------------------------------------------------------------------------
+  # The image.
+  # -------------------------------------------------------------------------
+  image:
+    name: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Identical to what ci.yml does on merge, because it is the same action.
+      # Nothing is pushed: this job has no credentials and no registry.
+      - name: build and scan
+        id: image
+        uses: ./.github/actions/build-image
+        with:
+          revision: ${{ github.sha }}
+          sbom: "false"
+
+      - name: report
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: echo "::notice::this change would produce ${DIGEST}"
+
+  # -------------------------------------------------------------------------
+  # DAST -- the service, running, probed from outside.
+  # -------------------------------------------------------------------------
+  #
+  # Static analysis reads the code; this exercises the thing the code becomes.
+  # They fail on different problems: SAST finds the unchecked error, DAST finds
+  # the header that was never set, the endpoint that answers before it is ready,
+  # and the oversized body that was supposed to be rejected.
+  #
+  # It runs against the real image -- not `go run` -- so the distroless base,
+  # the non-root user and the entrypoint are all part of what is tested. A DAST
+  # job against a differently-built binary tests something that is never
+  # deployed.
+  dast:
+    name: dast
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # --load this time, because this job needs a runnable image in the local
+      # daemon rather than an archive to scan. Same Dockerfile, same context.
+      - name: build a runnable image
+        working-directory: app
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/amd64 \
+            --build-arg "BUILD_REVISION=${GITHUB_SHA}" \
+            --load \
+            --tag checkout:dast \
+            --file Dockerfile \
+            .
+
+      - name: run it
+        run: |
+          set -euo pipefail
+
+          docker run --detach --name checkout \
+            --publish 8080:8080 \
+            --env "IMAGE_DIGEST=sha256:$(printf 'dast' | sha256sum | cut -d' ' -f1)" \
+            --read-only \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            checkout:dast
+
+          # --read-only, --cap-drop ALL and no-new-privileges are not scenery:
+          # they are the same restrictions the Gatekeeper constraints impose in
+          # the cluster. If the service needs a writable filesystem or a
+          # capability, that must fail here, on a pull request, and not at
+          # admission during a deploy.
+
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail --max-time 2 http://127.0.0.1:8080/healthz > /dev/null; then
+              echo "up after ${attempt} attempt(s)"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "::error::the container never became healthy"
+          docker logs checkout
+          exit 1
+
+      # Behavioural checks over HTTP: the contract the cluster's probes, the
+      # ingress and the promotion gate all depend on. Each one of these has a
+      # specific failure it is guarding against, noted inline.
+      - name: probe the contract
+        run: |
+          set -euo pipefail
+
+          code() { curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 "$@"; }
+
+          # The probes the kubelet and the ALB use. A 200 here is the single
+          # assumption the entire rollout mechanism rests on.
+          [ "$(code http://127.0.0.1:8080/healthz)" = "200" ] || { echo "::error::/healthz is not 200"; exit 1; }
+          [ "$(code http://127.0.0.1:8080/readyz)"  = "200" ] || { echo "::error::/readyz is not 200"; exit 1; }
+
+          # What the promotion gate reads. If this stops being JSON with a
+          # digest field, scripts/healthgate.sh silently never matches and every
+          # deploy times out.
+          curl --silent --fail http://127.0.0.1:8080/version | jq -e '.digest and .revision' > /dev/null \
+            || { echo "::error::/version does not report a digest and a revision"; exit 1; }
+
+          # The two series the SLOs are computed from must exist, or the
+          # dashboards and the burn-rate alerts are measuring nothing.
+          metrics="$(curl --silent --fail http://127.0.0.1:8080/metrics)"
+          grep -q 'http_requests_total' <<< "${metrics}" || { echo "::error::no http_requests_total series"; exit 1; }
+          grep -q 'http_request_duration_seconds_bucket{route="[^"]*",le="0.3"}' <<< "${metrics}" \
+            || { echo "::error::no 0.3s latency bucket; the P95 <= 300ms SLO cannot be measured"; exit 1; }
+
+          # Security headers on every response, including error responses --
+          # which is where they are usually missing.
+          headers="$(curl --silent --head --max-time 5 http://127.0.0.1:8080/nope)"
+          for header in "X-Content-Type-Options: nosniff" "X-Frame-Options: DENY" "Cache-Control: no-store"; do
+            grep -qi "^${header%%:*}:" <<< "${headers}" || { echo "::error::missing ${header%%:*} on a 404"; exit 1; }
+          done
+
+          # Input handling. A checkout endpoint that accepts an unbounded body
+          # or a malformed amount is a denial-of-service and a correctness bug
+          # respectively.
+          [ "$(code -X POST --data '{' http://127.0.0.1:8080/api/checkout)" = "400" ] \
+            || { echo "::error::malformed JSON is not rejected with 400"; exit 1; }
+          [ "$(code -X POST --data '{"merchant_id":"m","amount_cents":-1,"currency":"EUR"}' http://127.0.0.1:8080/api/checkout)" = "422" ] \
+            || { echo "::error::a negative amount is not rejected with 422"; exit 1; }
+          [ "$(code -X POST --data "$(head -c 200000 /dev/zero | tr '\0' 'a')" http://127.0.0.1:8080/api/checkout)" = "400" ] \
+            || { echo "::error::an oversized body is not rejected"; exit 1; }
+
+          # Method routing. Go 1.22+ patterns return 405 rather than 404 for a
+          # known path with the wrong method; relying on that is fine, assuming
+          # it without checking is not.
+          [ "$(code http://127.0.0.1:8080/api/checkout)" = "405" ] \
+            || { echo "::error::GET on a POST-only route does not return 405"; exit 1; }
+
+      # The actual dynamic scan: spider, then passive-check everything it found.
+      # The target is the docker bridge gateway, not localhost, because ZAP runs
+      # in its own container -- 127.0.0.1 there is ZAP itself, which is the
+      # single most common reason a ZAP job reports a clean scan of nothing.
+      - name: zap baseline
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: http://172.17.0.1:8080
+          # -a includes the alerts that are informational by default; this is a
+          # small JSON API with no browser surface, so there is no noise budget
+          # to protect.
+          cmd_options: "-a"
+          # Any finding fails the job. Tuning goes in .zap/rules.tsv with a
+          # reason, where it is reviewable -- not into a flag here.
+          fail_action: true
+          # The action opens a GitHub issue per finding by default. Findings
+          # belong to the pull request that caused them, not to a growing pile
+          # of issues nobody closes.
+          allow_issue_writing: false
+          rules_file_name: .zap/rules.tsv
+
+      - name: container logs
+        if: always()
+        run: docker logs checkout || true

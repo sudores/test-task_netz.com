@@ -1,0 +1,14 @@
+# ZAP baseline tuning, read by the dast job in .github/workflows/validate.yml.
+#
+# Deliberately empty of IGNORE lines. Every alert ZAP raises against this
+# service fails the pull request, because the service is a small JSON API with
+# no browser surface: there is no legitimate noise to filter, and the response
+# headers the baseline scan normally complains about are set in app/main.go
+# precisely so that nothing has to be ignored here.
+#
+# If an alert ever has to be suppressed, it goes below with the rule id, the
+# action, and a reason -- in this file, in a diff, where CODEOWNERS sees it.
+# Suppressing a finding by loosening the job's flags instead would hide it.
+#
+# Format (tab-separated):
+#   <rule id>	<WARN|IGNORE|FAIL>	<url regex or *>	# reason

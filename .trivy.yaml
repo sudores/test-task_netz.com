@@ -1,0 +1,41 @@
+# ---------------------------------------------------------------------------
+# Trivy settings, in the repository rather than in workflow arguments.
+#
+# Two reasons: a scanner configured by CLI flags is configured differently in
+# every job that runs it, and a reviewer cannot see what was excluded from a
+# scan by reading a workflow file. Everything that weakens a scan should be
+# visible in a diff.
+# ---------------------------------------------------------------------------
+
+severity:
+  - HIGH
+  - CRITICAL
+
+# Findings only. An unfixed vulnerability is still a vulnerability, so
+# ignore-unfixed stays off: the decision to accept one belongs in .trivyignore
+# with a comment and an expiry, not in a global switch.
+vulnerability:
+  ignore-unfixed: false
+
+misconfiguration:
+  terraform:
+    # Public modules are pinned by commit (docs/supply-chain-pins.md) and are
+    # not ours to fix. Scanning them turns this pipeline's pass/fail into a
+    # function of upstream's backlog, and the honest control for third-party
+    # IaC is the pin plus review at upgrade time -- not a gate that someone
+    # will eventually disable wholesale because it blocks every merge.
+    exclude-downloaded-modules: true
+
+scan:
+  skip-dirs:
+    # Provider binaries and module caches. Hundreds of megabytes of vendored
+    # upstream code, none of it an input to anything this repository builds.
+    - "**/.terraform"
+    - .git
+
+secret:
+  # Default rules. The placeholders in this repository (account ids, zone ids,
+  # the merchant hostname) are deliberately shaped so they do not look like
+  # credentials, so no allow-list is needed -- if one becomes necessary, that is
+  # a sign a real value was committed.
+  enable-builtin-rules: true
