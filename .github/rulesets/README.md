@@ -75,6 +75,21 @@ GitHub does not warn, and the pull request goes green because the required conte
 reports. Both ends carry a comment saying so. If a check ever appears to have stopped running, this
 is the first thing to look at.
 
+The `codeowners` job in `validate.yml` is also not required yet, and it is the one that should be.
+It resolves every owner in `.github/CODEOWNERS` against the API and fails when one cannot be
+confirmed, which today is all four of them — `zenith-ai` is a placeholder organisation, and GitHub
+silently ignores an entry it cannot resolve, so `require_code_owner_review` above currently requires
+nobody on the paths that matter most. Making it required while it fails for a known reason would
+block every pull request, so the promotion is the last step of creating the teams: add
+
+```json
+{ "context": "codeowners" }
+```
+
+to `required_status_checks` in the same change. Until then the review requirement on
+`/tf/modules/cicd-identity/` and `/.github/` is a comment, and the bypass actor above is less
+defensible for exactly that reason.
+
 `terraform.yml` contributes no required check, and the reason is in its own header: the plan needs
 credentials, credentials need the GitHub Environment, and production's environment carries required
 reviewers — so a required `plan prod` context cannot report until a human approves the run. A gate

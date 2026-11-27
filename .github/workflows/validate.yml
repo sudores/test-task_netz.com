@@ -502,6 +502,48 @@ jobs:
             "${RUNNER_TEMP}/rendered/prod.yaml"
 
   # -------------------------------------------------------------------------
+  # Ownership.
+  # -------------------------------------------------------------------------
+  #
+  # CODEOWNERS is the only thing standing between a workflow file and a cloud
+  # credential, and GitHub's handling of a broken entry is the quietest failure
+  # in this repository: an entry naming a team or user it cannot resolve is
+  # **silently ignored**. The line stays, review of that path keeps looking
+  # required, and the requirement is nobody. The ruleset's
+  # require_code_owner_review cannot help -- it enforces the file, not whether
+  # the file is true.
+  #
+  # Its own job rather than a step inside `supply chain`, and deliberately
+  # **not** in the ruleset's required checks: while the organisation in this
+  # repository is a placeholder, this job fails, and a required check that
+  # fails for a known reason on every pull request blocks all work and teaches
+  # people to route around checks. So it is loud and visible and does not gate.
+  # The change that creates the teams is the change that adds `codeowners` to
+  # required_status_checks -- see .github/rulesets/README.md.
+  codeowners:
+    name: codeowners
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GITHUB_TOKEN resolves users and organisations, which are public, and
+      # cannot list teams -- GitHub answers a request it will not serve with
+      # the same 404 as a missing team. The script says which of the two it is
+      # looking at instead of guessing, and fails either way: an owner that
+      # cannot be confirmed is, to a merge requirement, an owner that does not
+      # exist. A token with read:org in CODEOWNERS_TOKEN upgrades the answer
+      # from "unconfirmed" to definitive.
+      - name: every owner resolves
+        env:
+          GH_TOKEN: ${{ secrets.CODEOWNERS_TOKEN || github.token }}
+        run: scripts/check-codeowners.sh
+
+  # -------------------------------------------------------------------------
   # The image.
   # -------------------------------------------------------------------------
   image:
