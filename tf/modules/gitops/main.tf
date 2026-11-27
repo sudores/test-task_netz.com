@@ -221,16 +221,56 @@ resource "helm_release" "platform" {
   depends_on = [helm_release.argocd]
 
   lifecycle {
-    # The handover.
+    # The handover, narrowed from `all` to the one attribute that needs it.
     #
-    # This chart contains an Application pointing at itself in Git, so from the
-    # first reconcile onwards ArgoCD owns it. Terraform must therefore stop
-    # caring what it looks like: without this, every apply would reassert the
-    # values it installed, ArgoCD would reassert the values in Git, and the
-    # platform's configuration would depend on which ran most recently.
+    # WHAT NEEDS IGNORING
+    # `version` is the chart's own version, read back from the installed
+    # release. From the first reconcile onwards ArgoCD moves this chart forward
+    # from Git, so a version bump in charts/platform/Chart.yaml is already
+    # applied by the time Terraform next runs. Left reconciled, Terraform would
+    # race it into a second `helm upgrade` of content ArgoCD has already
+    # applied -- and with atomic = true, a failure in that upgrade rolls back,
+    # which on objects ArgoCD now owns means Helm pruning live platform
+    # resources to restore a revision nobody wanted. That is the failure this
+    # ignore buys off, and it is the only one. `version` is not set in the
+    # configuration above -- the provider reads it back from the release -- and
+    # whether ignoring a provider-computed attribute suppresses that diff was
+    # not verified against a running plan from here. If a plan ever does show a
+    # version change on this release, the answer is to let the upgrade happen
+    # knowingly, not to widen this back to `all`.
     #
-    # The deliberate consequence: changing anything in charts/platform is a
-    # pull request, not a terraform apply. Terraform never installs this twice.
-    ignore_changes = all
+    # WHAT MUST NOT BE IGNORED, AND WAS
+    # `values` carries the account-specific ARNs in var.global_values -- the
+    # External Secrets operator role, the assets reader role, the registry URL.
+    # Git does not have them and cannot: they contain an account id. The root
+    # Application re-passes them as Helm parameters, which preserves whatever
+    # was installed, so with ignore_changes = all a rotated or recreated IRSA
+    # role would never reach the cluster at all: Terraform would see the new ARN
+    # and ignore it, ArgoCD would keep re-passing the old one, and the only
+    # symptom would be the operator failing to assume a role that no longer
+    # exists. Nothing anywhere would show drift. Reconciling `values` is
+    # therefore not a regression of the handover; it is the half of it that was
+    # thrown away with the other half.
+    #
+    # THE RESIDUAL, STATED HONESTLY
+    # This does not make Terraform re-assert the AppProject. The helm provider
+    # diffs the release, not the objects in the cluster, so a hand-edited
+    # AppProject -- the trust boundary for everything ArgoCD may do -- produces
+    # no plan diff here at any setting of ignore_changes, and Terraform only
+    # re-renders the chart when something it owns changes. What catches that
+    # edit is ArgoCD self-healing the object from Git, which is also the thing
+    # being constrained. The control that does not depend on the constrained
+    # component is external: an alert on AppProject mutation from the audit log
+    # (`authenticator`/`audit` are on in modules/cluster), which is a GitOps and
+    # observability change rather than one this module can make.
+    #
+    # One consequence for incident response, since it changes a guarantee that
+    # `all` used to give: a freeze applied by hand to the root Application
+    # (suspending it, or clearing its sync policy with the CLI) survived every
+    # apply before, and now survives every apply except one that also changes
+    # something Terraform owns in `values`. A freeze committed to Git survives
+    # both, which is the reason to prefer it anyway.
+
+    ignore_changes = [version]
   }
 }
