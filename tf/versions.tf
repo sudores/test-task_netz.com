@@ -31,35 +31,3 @@ terraform {
     }
   }
 }
-# ---------------------------------------------------------------------------
-# Provider configuration lives in HCL, not behind variables. Credentials and
-# region come from the environment that CI establishes (OIDC role + AWS_REGION),
-# so there is nothing here to parameterise per environment.
-# ---------------------------------------------------------------------------
-
-# Identity-only instance. Its sole purpose is to read who we are without
-# creating a cycle: the default provider's default_tags depend on the derived
-# environment, which depends on this read. Terraform's dependency cycle is per
-# provider *configuration*, not per provider *type*, so a second instance
-# breaks it -- see hashicorp/terraform-provider-aws#28772 and
-# docs/decisions/0003-default-tags-via-alias.md.
-#
-# It carries no default_tags and must never gain a dependency of its own.
-provider "aws" {
-  alias = "identity"
-}
-
-# The default instance. Every module inherits it implicitly, which is what makes
-# the alias above safe: aliased providers are not inherited by child modules, so
-# keeping the identity reads in the root means no module ever needs to be passed
-# a provider explicitly.
-provider "aws" {
-  default_tags {
-    tags = local.tags
-  }
-}
-
-provider "cloudflare" {
-  # CLOUDFLARE_API_TOKEN is injected by CI from AWS Secrets Manager. The token is
-  # scoped to the single zone this stack manages.
-}

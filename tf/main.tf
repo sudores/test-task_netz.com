@@ -60,6 +60,25 @@ locals {
     prod    = ["merchant-one.example"] # PLACEHOLDER
     staging = []
   }[local.env]
+
+  # Two names owned by the bootstrap stack (tf/s3_state), composed here rather
+  # than read from it.
+  #
+  # They cannot be read: the bootstrap stack has its own state, applied by a
+  # human before this one exists, and a remote state data source here would make
+  # every plan depend on reading another stack's state -- which is a read this
+  # stack's own deny boundary is designed to prevent. So the agreement is on the
+  # naming rule instead, exactly as tf/envs/*.hcl already agrees about the state
+  # bucket's name. Both parts are things this file already knows.
+  #
+  # The failure mode is honest and loud: a name that disagrees produces an
+  # AccessDenied or an EKS access entry for a principal that does not exist,
+  # during apply, not a control that silently covers nothing.
+  break_glass_role_name = "${local.prefix}-break-glass"
+  break_glass_role_arn  = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.break_glass_role_name}"
+
+  # No region in this one: the trail is multi-region with a single destination.
+  evidence_bucket_name = "${local.prefix}-cloudtrail-${data.aws_caller_identity.current.account_id}"
 }
 
 module "network" {
@@ -122,9 +141,21 @@ module "cluster" {
     }
   }
 
-  # The pipeline's own role, and nothing else. Humans reach the cluster through
-  # a break-glass role granted out of band, not from here.
-  admin_principal_arns = [module.cicd_identity.terraform_exec_role_arn]
+  # The pipeline's role and the break-glass role, which is a change of substance
+  # rather than an extra line: with the pipeline as the cluster's only
+  # administrator there was nobody who could notice a compromise and nobody who
+  # could revoke it, because the principal that would have to be revoked was the
+  # only one that could revoke anything. The second entry is a human identity,
+  # created by the bootstrap stack, which this stack cannot create or modify.
+  #
+  # Ordering: the role must exist before this applies, because EKS validates the
+  # principal of an access entry. It does, if the bootstrap stack ran first --
+  # which it must have, since this stack's state lives in a bucket that stack
+  # creates.
+  admin_principal_arns = [
+    module.cicd_identity.terraform_exec_role_arn,
+    local.break_glass_role_arn,
+  ]
 }
 
 module "registry" {
@@ -150,6 +181,65 @@ module "guardrails" {
   # A daily budget, not a monthly one: a monthly budget tells you about a
   # runaway on the 28th.
   daily_budget_usd = { prod = 250, staging = 60 }[local.env]
+}
+
+module "detection" {
+  source = "./modules/detection"
+
+  # IAM and STS report in us-east-1 whatever region the rest of this stack runs
+  # in, so the module needs a second provider configuration. See providers.tf.
+  providers = {
+    aws               = aws
+    aws.global_events = aws.us_east_1
+  }
+
+  name = local.name
+
+  # Both created by the bootstrap stack: the trail must not be able to write to
+  # or erase its own evidence, which means the bucket cannot belong to the stack
+  # the trail is watching. Composed, not read -- see the locals above.
+  evidence_bucket_name = local.evidence_bucket_name
+  evidence_key_alias   = "alias/${local.prefix}-cloudtrail"
+
+  # On in both environments. Staging is where unreviewed code lands first, and
+  # an audit trail that exists only where nothing unexpected happens is an
+  # audit trail of the wrong account.
+  object_level_s3_events = true
+
+  # Priced by what they watch, so this is the one genuinely per-environment
+  # decision here. Production gets everything. Staging keeps the two that see
+  # the control plane and the cluster's own API calls, and drops the two that
+  # bill per node-hour and per GB scanned -- a compromise of staging is meant to
+  # be discovered by the same findings that would appear in production, and the
+  # cost of discovering it a few hours later there is acceptable where it is not
+  # in a checkout path.
+  detector_protections = {
+    prod = {
+      object_access    = true
+      cluster_audit    = true
+      volume_malware   = true
+      node_runtime     = true
+      function_network = true
+    }
+
+    staging = {
+      object_access    = true
+      cluster_audit    = true
+      volume_malware   = false
+      node_runtime     = false
+      function_network = true
+    }
+  }[local.env]
+
+  alerts_kms_key_arn = module.guardrails.alerts_kms_key_arn
+
+  # PLACEHOLDER. Empty would mean every rule below fires into a topic nobody is
+  # subscribed to, which is a recorded bypass rather than a noticed one.
+  alert_email_addresses = ["platform-oncall@zenith-ai.example"] # PLACEHOLDER
+
+  # The two identities and the one parameter whose use is an event in itself.
+  break_glass_role_arn    = local.break_glass_role_arn
+  guarded_parameter_names = [module.guardrails.deploy_toggle_parameter_name]
 }
 
 module "secrets" {
@@ -186,6 +276,38 @@ module "cicd_identity" {
 
   registry_arn                = module.registry.repository_arn
   deploy_toggle_parameter_arn = module.guardrails.deploy_toggle_parameter_arn
+
+  # The account's access-log bucket. Named here because this is the only place
+  # that knows both that the bucket exists and that the role which creates it
+  # must not be able to empty it: PowerUserAccess covers every bucket in the
+  # account except the ones this module denies by name, and until now it denied
+  # only `*-tfstate-*`, so the record of who read the assets bucket was
+  # deletable by the role most likely to want it deleted.
+  append_only_bucket_names = [module.guardrails.log_bucket_name]
+
+  # The trail's bucket, which this stack does not own: every write and delete
+  # against it is denied to the pipeline's roles by name, so a trail the
+  # escalated role could erase is not what this platform has.
+  evidence_bucket_names = [local.evidence_bucket_name]
+
+  # The recovery identity, which no role this stack creates may modify.
+  protected_role_names = [local.break_glass_role_name]
+
+  # Pending, and deliberately not papered over: this module now refuses
+  # CreateRole for any role that does not carry
+  # module.cicd_identity.permissions_boundary_policy_arn. Three module calls in
+  # this file create roles and cannot yet be given it, because their modules do
+  # not declare the input:
+  #
+  #   module "secrets"         -> ${var.name}-secrets-operator
+  #   module "merchant_assets" -> ${var.name}-assets-reader
+  #   module "cluster"         -> the upstream EKS module's cluster and node roles
+  #                               (iam_role_permissions_boundary upstream)
+  #
+  # Each needs a `permissions_boundary_arn` input wired to that output. Until
+  # then the stack fails closed at CreateRole rather than creating unbounded
+  # roles, which is the direction to fail in: an unbounded role in this account
+  # is the whole escalation chain in modules/cicd-identity/main.tf.
 }
 
 module "edge" {
@@ -199,10 +321,13 @@ module "edge" {
   # staging is exactly where unreviewed code lands first.
   waf_enabled = local.env == "prod"
 
-  rate_limit = {
-    prod    = { requests_per_period = 300, period = 60 }
-    staging = null
-  }[local.env]
+  # The same limit in both environments, where staging used to pass null and
+  # therefore ran production's exact bytes with the throttle taken out. Two
+  # reasons it is the same number rather than a looser one: a staging
+  # environment that cannot produce a 429 cannot be used to test the behaviour
+  # most likely to page somebody, and a rate limit is the one edge control whose
+  # effect on a client is visible, so it should be wrong in staging first.
+  rate_limit = { requests_per_period = 300, period = 60 }
 
   merchant_hostnames = [for domain in local.merchants : "checkout.${domain}"]
 }

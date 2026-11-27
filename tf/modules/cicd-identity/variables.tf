@@ -83,7 +83,19 @@ variable "pinned_workflow_sha" {
     merged first and then applied to IAM, and the role that applies IAM is
     itself pinned, so the pipeline cannot update its own pin. Enabling it
     requires the two-phase rotation in SECURITY.md and a break-glass path.
-    Until then, the ref + environment + repo conditions are the boundary.
+
+    It also does not fix the hazard it looks like it fixes. A SHA pin on a file
+    that does not exist cannot be written, because there is no commit to name --
+    so the pre-authorised-slot problem is not solved by defaulting this to some
+    value; it is solved by refusing to trust a path that is not in the tree,
+    which is what the preconditions in main.tf do. What a SHA pin buys is
+    protection against a *merged* change to an existing trusted workflow, and
+    the price is that every such change needs a break-glass apply. That is the
+    right trade once the platform has an on-call rotation to do the rotation;
+    it is the wrong one while a single pipeline is the only way to apply.
+
+    Until then the boundary is: repository + environment + exact workflow path +
+    GitHub-hosted runner, with the file's existence asserted at plan time.
   EOT
   type        = string
   default     = null
@@ -94,14 +106,99 @@ variable "pinned_workflow_sha" {
   }
 }
 
+variable "require_github_hosted_runner" {
+  description = <<-EOT
+    Require the runner_environment claim to be github-hosted, so a self-hosted
+    runner cannot mint these roles' credentials.
+
+    Default true because this platform runs no self-hosted runners: the claim
+    costs nothing to pin and closes a path that leaves no trace in Git -- the
+    token is readable on the runner's own filesystem, so whoever can register a
+    runner for this repository gets the role without changing any code. Set it
+    false only together with a written reason for why a self-hosted runner is
+    allowed to hold production credentials.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "repository_root" {
+  description = <<-EOT
+    Directory to resolve trusted workflow paths against when asserting, at plan
+    time, that every file a trust policy names is actually in this commit.
+
+    Defaults to the parent of the root module, which is the repository root for
+    every way this stack is applied (CI uses `terraform -chdir=tf`). It exists
+    as an input only so the assertion can be pointed at the right tree rather
+    than deleted when a layout changes.
+  EOT
+  type        = string
+  default     = null
+}
+
 variable "registry_arn" {
   description = "ECR repository the deploy role may push to."
   type        = string
 }
 
 variable "deploy_toggle_parameter_arn" {
-  description = "SSM parameter the deploy role reads to discover whether deploys are paused."
+  description = <<-EOT
+    SSM parameter the deploy role reads to discover whether deploys are paused,
+    and which neither pipeline role may write: the deploy role is granted read
+    only, and the terraform role -- which PowerUserAccess would otherwise let
+    call ssm:PutParameter -- is denied by the boundary.
+  EOT
   type        = string
+}
+
+variable "protected_role_names" {
+  description = <<-EOT
+    Roles in this account that no role this platform creates may modify, by
+    name. The break-glass role belongs here: it is the identity that exists to
+    undo a compromise, so a compromised pipeline being able to rewrite its
+    trust policy would make it the first thing an attacker removes.
+
+    Exact names, not patterns. A pattern here would be a deny that could
+    silently cover this platform's own role namespace, and the failure mode of
+    that is an apply that cannot manage the roles it owns.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for role_name in var.protected_role_names : !can(regex("[*?]", role_name))])
+    error_message = "protected_role_names must be exact role names: a wildcard here can deny this platform access to its own roles."
+  }
+}
+
+variable "append_only_bucket_names" {
+  description = <<-EOT
+    Buckets holding this account's own history that the platform stack creates
+    and configures, but must never be able to empty -- the access-log bucket.
+    The pipeline keeps the right to manage encryption, lifecycle and policy on
+    them, because it owns them; it loses the right to delete the bucket or any
+    object or version in it.
+
+    Partial control, deliberately: a role that may rewrite a lifecycle rule can
+    expire the logs tomorrow. See the statement in main.tf for what covers that
+    and what does not.
+  EOT
+  type        = list(string)
+  default     = []
+}
+
+variable "evidence_bucket_names" {
+  description = <<-EOT
+    Buckets holding audit evidence that this stack does not own -- the CloudTrail
+    destination, created by the bootstrap stack and written by CloudTrail as a
+    service principal. Every write and every delete is denied to the platform's
+    roles; reads are not, because reading your own audit log is not the threat.
+
+    A role that can write here can forge the record as well as erase it, and a
+    forged audit log is worse than no audit log, because it is believed.
+  EOT
+  type        = list(string)
+  default     = []
 }
 
 variable "tags" {

@@ -11,7 +11,22 @@ This account's Terraform state: the bucket (versioned, SSE-KMS with a
 customer-managed key, object-locked in GOVERNANCE mode, public access blocked,
 access-logged) and its log bucket.
 
-No roles, and no cross-account anything. State lives in the account it describes
+Plus the two things the platform stack is structurally unable to create for
+itself, both of which belong to whoever can apply here rather than to the
+pipeline:
+
+- **`break_glass.tf`** — a human administrator role, MFA-gated, with
+  `AdministratorAccess` and deliberately no permissions boundary. The platform
+  stack's boundary refuses both of those, which is the point: it is the identity
+  that repairs the boundary. The file is explicit about what is not enforced —
+  two-party control, and in fact any human identity at all until this account
+  has an IdP.
+- **`evidence.tf`** — the CloudTrail destination bucket and its key, fenced
+  against every platform principal. The trail and the GuardDuty detector
+  themselves live in `tf/modules/detection`, because their configuration should
+  go through review and a plan; the record they write must not.
+
+No cross-account anything. State lives in the account it describes
 (`docs/decisions/0004-state-in-each-account.md`), so the Terraform exec role is
 already in the right account and the backend needs no `assume_role`.
 
@@ -70,12 +85,19 @@ Afterwards, `bootstrap.tfstate` is deleted from disk, and the file is covered by
 ## Re-running it later
 
 Changes to an account's state configuration (a rotated key, a tightened policy,
-populating the break-glass fence) are applied the same way: by a human, with
-that account's credentials. There is no pipeline for this directory on purpose
-— a pipeline that can rewrite the bucket policy protecting its own state is a
-pipeline that can erase the record of what it did.
+the break-glass role, the evidence bucket) are applied the same way: by a human,
+with that account's credentials. There is no pipeline for this directory on
+purpose — a pipeline that can rewrite the bucket policy protecting its own state
+is a pipeline that can erase the record of what it did. The platform stack's own
+deny boundary now relies on that: it denies every write and delete against this
+directory's buckets by name, which only means something because nothing in the
+pipeline can apply here.
 
-The `allowed_principal_arns` local in `main.tf` is the one thing worth a second
-apply: leave it empty on the first run, then populate it with the exec role and
-a break-glass role once the exec role exists. Setting it beforehand locks the
-bucket against the pipeline that needs it.
+There is no second apply. `allowed_principal_arns` used to be left empty on the
+first run and populated later, which turned the fence statement off completely
+and left state readable by every principal in the account. It is now derived —
+the account root user, the principal applying this stack, the break-glass role,
+and an `ArnLike` pattern for the exec role — and a `precondition` fails the plan
+if it is ever empty again. The pattern does not need the exec role to exist
+first: these are condition keys, not `Principal` elements, so IAM does not
+validate existence and the pattern simply starts matching when the role appears.

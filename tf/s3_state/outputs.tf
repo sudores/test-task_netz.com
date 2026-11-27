@@ -22,3 +22,22 @@ output "state_kms_key_alias" {
   description = "Alias for the state encryption key."
   value       = aws_kms_alias.state.name
 }
+
+# The three values the platform stack composes for itself rather than reading,
+# because there is no output to read across a state boundary. Printed here so
+# that a mismatch is something somebody can see side by side instead of
+# discovering as an AccessDenied halfway through an apply.
+output "evidence_bucket" {
+  description = "CloudTrail destination. The platform stack's trail writes here and its exec role cannot."
+  value       = aws_s3_bucket.evidence.id
+}
+
+output "evidence_kms_key_alias" {
+  description = "Alias for the CloudTrail encryption key, which is what the trail is configured with."
+  value       = aws_kms_alias.evidence.name
+}
+
+output "break_glass_role_arn" {
+  description = "Human break-glass administrator. Named by the platform stack as the cluster's second access entry and as a protected role."
+  value       = aws_iam_role.break_glass.arn
+}
