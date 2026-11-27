@@ -38,7 +38,6 @@
 # ---------------------------------------------------------------------------
 
 data "aws_caller_identity" "current" {}
-data "aws_region" "current" {}
 
 # The bootstrap stack's key, by alias. Resolved to the key ARN here rather than
 # handed to CloudTrail as an alias, because the trail reports its key back as an
@@ -328,13 +327,11 @@ resource "aws_sns_topic_subscription" "alerts_email" {
   protocol  = "email"
   endpoint  = each.value
 
-  # An email subscription is created in PendingConfirmation and stays there
-  # until a human clicks a link in their inbox. Terraform reports it as created
-  # either way, which is worth knowing before trusting this path during an
-  # incident.
-  lifecycle {
-    ignore_changes = [endpoint]
-  }
+  # Worth knowing before trusting this path during an incident: an email
+  # subscription is created in PendingConfirmation and stays there until a human
+  # clicks a link in their inbox. Terraform reports it as created either way, so
+  # "the alert topic has a subscriber" is a claim this configuration cannot
+  # make -- only that it asked for one.
 }
 
 # ---------------------------------------------------------------------------
@@ -514,10 +511,6 @@ resource "aws_sns_topic_subscription" "global_alerts_email" {
   topic_arn = aws_sns_topic.global_alerts.arn
   protocol  = "email"
   endpoint  = each.value
-
-  lifecycle {
-    ignore_changes = [endpoint]
-  }
 }
 
 # The escalation chain, watched where it is reported.

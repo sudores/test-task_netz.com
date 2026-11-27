@@ -321,10 +321,13 @@ module "edge" {
   # staging is exactly where unreviewed code lands first.
   waf_enabled = local.env == "prod"
 
-  rate_limit = {
-    prod    = { requests_per_period = 300, period = 60 }
-    staging = null
-  }[local.env]
+  # The same limit in both environments, where staging used to pass null and
+  # therefore ran production's exact bytes with the throttle taken out. Two
+  # reasons it is the same number rather than a looser one: a staging
+  # environment that cannot produce a 429 cannot be used to test the behaviour
+  # most likely to page somebody, and a rate limit is the one edge control whose
+  # effect on a client is visible, so it should be wrong in staging first.
+  rate_limit = { requests_per_period = 300, period = 60 }
 
   merchant_hostnames = [for domain in local.merchants : "checkout.${domain}"]
 }
