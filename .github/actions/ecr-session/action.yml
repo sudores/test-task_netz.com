@@ -1,0 +1,103 @@
+# ---------------------------------------------------------------------------
+# A registry session for one environment's account.
+#
+# Every job that touches a registry needs the same four things: a short-lived
+# role, a pinned crane, a login, and the registry hostname -- which depends on
+# the account id, and so cannot be written down anywhere. Doing that four times
+# in YAML is how two of the copies end up slightly different.
+#
+# It deliberately does *not* take an account id or a registry hostname as an
+# input. The account is whatever the OIDC role resolved to, which means this
+# action cannot be pointed at the wrong registry by editing a variable, and no
+# account id appears in the repository.
+# ---------------------------------------------------------------------------
+
+name: ECR session
+description: Assume an environment's deploy role, install a pinned crane, and log in to that account's ECR registry.
+
+inputs:
+  role-arn:
+    description: Deploy role to assume through GitHub OIDC. Per-environment, from a GitHub Environment variable.
+    required: true
+  region:
+    description: AWS region the registry lives in.
+    required: true
+  repository:
+    description: ECR repository path. Identical in every account on purpose, so a promoted image reference differs only in the registry hostname.
+    required: false
+    default: zenith/checkout
+
+outputs:
+  registry:
+    description: The account's registry hostname, <account>.dkr.ecr.<region>.amazonaws.com.
+    value: ${{ steps.session.outputs.registry }}
+  image-repository:
+    description: Fully qualified repository, ready to append @<digest> or :<tag>.
+    value: ${{ steps.session.outputs.image-repository }}
+
+runs:
+  using: composite
+
+  steps:
+    # No access keys anywhere. The token is minted per job by GitHub, exchanged
+    # for a session AWS scopes to one role, and expires with the job -- which is
+    # also the fix for the first root cause in docs/part3-pipeline-debug.md,
+    # where a long-lived credential had simply run out.
+    - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ inputs.region }}
+        role-duration-seconds: 1800
+        role-session-name: gha-${{ github.run_id }}-${{ github.run_attempt }}
+
+    # crane, not docker, moves images between registries in this pipeline,
+    # because it copies a manifest byte for byte instead of re-creating one --
+    # and a re-created manifest has a different digest, which would break the
+    # promise that staging and production run the same artifact.
+    #
+    # Installed from the release archive with its published checksum rather than
+    # through a third-party setup action: one fewer action to trust, and the
+    # thing being trusted is a hash rather than a tag someone can move.
+    - name: install crane
+      shell: bash
+      env:
+        CRANE_VERSION: v0.22.1
+        CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+      run: |
+        set -euo pipefail
+        cd "${RUNNER_TEMP}"
+
+        curl --silent --show-error --fail --location \
+          --output crane.tar.gz \
+          "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+
+        echo "${CRANE_SHA256}  crane.tar.gz" | sha256sum --check --strict -
+
+        tar -xzf crane.tar.gz crane
+        install -m 0755 crane /usr/local/bin/crane
+        crane version
+
+    - name: resolve the registry and log in
+      id: session
+      shell: bash
+      env:
+        AWS_REGION: ${{ inputs.region }}
+        REPOSITORY: ${{ inputs.repository }}
+      run: |
+        set -euo pipefail
+
+        account="$(aws sts get-caller-identity --query Account --output text)"
+        registry="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+        # One login serves crane, docker and cosign: all three read
+        # ~/.docker/config.json.
+        aws ecr get-login-password --region "${AWS_REGION}" \
+          | crane auth login --username AWS --password-stdin "${registry}"
+
+        echo "registry=${registry}" >> "$GITHUB_OUTPUT"
+        echo "image-repository=${registry}/${REPOSITORY}" >> "$GITHUB_OUTPUT"
+
+        # Masked because it embeds the account id. Not a secret in AWS' own
+        # view, and not treated as one here either -- but there is no reason for
+        # it to appear in a public log.
+        echo "::add-mask::${account}"

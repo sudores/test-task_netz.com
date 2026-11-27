@@ -1,0 +1,253 @@
+# ---------------------------------------------------------------------------
+# Build once, promote the same bytes.
+#
+# The shape of this pipeline follows from one rule: an artifact is built exactly
+# once, and everything afterwards is a decision about where those exact bytes
+# are allowed to run. Nothing is rebuilt for production -- a rebuild is a
+# different artifact however identical the source, and "we tested something else
+# compiled from the same commit" is not a test.
+#
+#   build            no credentials at all. Tests, scans, and an OCI archive.
+#   staging          publish to staging's registry, point GitOps at the digest,
+#                    prove it serves traffic.
+#   prod             the same, behind an approval gate, with the digest the
+#                    build produced -- not a new one.
+#   release          a v* tag adds a semver tag to an image that already exists.
+#
+# This workflow runs on main and on release tags, and on nothing else. Pull
+# requests are validated by .github/workflows/validate.yml, which runs every
+# check over the code and shares the build with this one through
+# .github/actions/build-image -- so a pull request builds and scans exactly what
+# merging it will build and scan, without this workflow ever executing code from
+# a branch nobody has approved.
+#
+# The per-environment work lives in .github/workflows/deploy.yml and is called
+# twice, and the registry session everything needs lives in
+# .github/actions/ecr-session. Two environments that differ only in their inputs
+# should not be two copies of the same YAML: a copy is where staging quietly
+# stops resembling production.
+#
+#
+# Every job runs on a GitHub-hosted runner, pinned to ubuntu-24.04. That is a
+# security decision, not a default: CI is the part of a platform most likely to
+# be compromised -- it executes code it has not reviewed and holds credentials
+# for everything it deploys to -- so it runs on somebody else's disposable VM,
+# outside the network it deploys into, rather than on a self-hosted runner
+# sitting in the VPC with a reusable session on disk. Nothing here needs private
+# network access, and that is a consequence of the other decisions rather than
+# luck. Reasoning, costs and when to revisit:
+# docs/decisions/0009-github-hosted-runners.md.
+#
+# The gates are not incidental:
+#   - the *approval* gate is a GitHub Environment, which is also pinned into the
+#     deploy role's OIDC `sub` claim -- so a job that skips the environment does
+#     not merely skip a UI prompt, it receives a token AWS refuses. See
+#     tf/modules/cicd-identity.
+#   - the *health* gate is a black-box probe from outside the cluster
+#     (scripts/healthgate.sh), which is why this pipeline holds no cluster
+#     credentials anywhere. ArgoCD pulls; CI never pushes to Kubernetes.
+# ---------------------------------------------------------------------------
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+
+# Never cancelled. Cancelling a promotion halfway leaves production pointing at
+# one digest and the known-good record naming another, and the time saved is
+# worth nothing against that.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+# Nothing by default. Every job below states what it needs, and the two jobs
+# that need write access state it for one reason each.
+permissions: {}
+
+jobs:
+  build:
+    name: build, test and publish the artifact
+    runs-on: ubuntu-24.04
+
+    # A tag does not build anything -- see `release` at the bottom.
+    if: github.ref_type == 'branch'
+
+    # No id-token and no write access. This job's only job is to turn a commit
+    # into an artifact; it has no business being able to reach AWS or the
+    # repository while doing it.
+    permissions:
+      contents: read
+
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checkout token is not needed here, and persisting it leaves it
+          # in .git/config for every later step in the job.
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.mod
+
+      # The merge commit is tested again here rather than trusting the pull
+      # request's result. They are different commits, and on a busy repository
+      # the difference is exactly the class of breakage a merge queue exists to
+      # catch. Everything heavier -- SAST, DAST, IaC, linting -- ran on the pull
+      # request and runs again on this push in validate.yml, in parallel with
+      # this job.
+      - name: vet and test
+        working-directory: app
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      # Same action the pull request used: build to an OCI archive, scan it,
+      # emit the digest and an SBOM.
+      - name: build and scan the image
+        id: image
+        uses: ./.github/actions/build-image
+        with:
+          revision: ${{ github.sha }}
+
+      # The archive travels between jobs as an artifact rather than through a
+      # registry. That is what lets production be published from the same bytes
+      # without either account's registry ever being readable from the other --
+      # the reason a shared registry was not needed
+      # (docs/decisions/0005-registry-per-account.md).
+      - name: upload the image and SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ github.sha }}
+          path: |
+            ${{ steps.image.outputs.layout }}
+            ${{ steps.image.outputs.sbom }}
+          retention-days: 7
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Staging.
+  #
+  # Every push to main, no approval. The change has already been reviewed and
+  # validated as a pull request; staging is where it is observed running, and an
+  # approval in front of that would only move the decision to somebody who has
+  # no new information to decide with.
+  # ---------------------------------------------------------------------------
+  staging:
+    name: staging
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      digest: ${{ needs.build.outputs.digest }}
+      artifact: image-${{ github.sha }}
+    permissions:
+      # Granted at the caller and narrowed again per job inside deploy.yml:
+      # contents for the overlay commit, id-token for the OIDC role.
+      contents: write
+      id-token: write
+
+  # ---------------------------------------------------------------------------
+  # Production.
+  #
+  # `needs: staging` is the health gate -- the staging call does not succeed
+  # until its probe job has watched the new digest serve traffic and confirmed
+  # the rollout completed rather than aborted. The approval gate lives on the
+  # first job inside the called workflow, so it is requested at the moment
+  # production is about to be published to, not minutes earlier while staging is
+  # still being verified.
+  #
+  # The digest is the one `build` produced, carried past staging unchanged. That
+  # single line is the promotion model.
+  # ---------------------------------------------------------------------------
+  prod:
+    name: production
+    needs: [build, staging]
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: prod
+      digest: ${{ needs.build.outputs.digest }}
+      artifact: image-${{ github.sha }}
+    permissions:
+      contents: write
+      id-token: write
+
+  # ---------------------------------------------------------------------------
+  # Release tags.
+  #
+  # A v* tag names an artifact; it does not create one. The image for that
+  # commit was built when it landed on main, so this adds the semver tag to the
+  # digest already in each registry -- which is why there is no `needs: build`
+  # here and why `build` skips tag refs entirely.
+  #
+  # Rebuilding on the tag would be the obvious alternative and it is wrong: a
+  # second build of the same source is a different artifact, so `v1.4.2` would
+  # name bytes that were never the ones promoted through staging.
+  # ---------------------------------------------------------------------------
+  release:
+    name: tag ${{ github.ref_name }} in ${{ matrix.environment }}
+    runs-on: ubuntu-24.04
+    if: github.ref_type == 'tag'
+
+    permissions:
+      id-token: write
+      contents: read
+
+    strategy:
+      # Sequential, so production's approval is not requested while staging's
+      # retag is still in flight.
+      max-parallel: 1
+      matrix:
+        environment: [staging, prod]
+
+    environment: ${{ matrix.environment }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: registry session
+        id: ecr
+        uses: ./.github/actions/ecr-session
+        with:
+          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+
+      # Resolve by the tag the build wrote, then apply the semver tag to that
+      # digest. If the commit was never deployed to this environment there is
+      # nothing to name, and `crane digest` fails -- which is the correct
+      # outcome, not an error to work around.
+      - name: add the semver tag to the promoted digest
+        env:
+          REPOSITORY: ${{ steps.ecr.outputs.image-repository }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          digest="$(crane digest "${REPOSITORY}:sha-${GITHUB_SHA}")"
+          echo "sha-${GITHUB_SHA} is ${digest}"
+
+          # Idempotent, and it has to be: ECR repositories are created with
+          # immutable tags, so re-pushing a tag that already points somewhere
+          # else is refused by the registry rather than silently accepted. A
+          # re-run of this workflow must therefore be a no-op, not a failure.
+          if existing="$(crane digest "${REPOSITORY}:${VERSION}" 2>/dev/null)"; then
+            if [ "${existing}" = "${digest}" ]; then
+              echo "${VERSION} already points at ${digest}"
+              exit 0
+            fi
+            echo "::error::${VERSION} already exists and points at ${existing}, not ${digest}."
+            echo "A release tag is immutable here. Cut a new version rather than moving this one."
+            exit 1
+          fi
+
+          crane tag "${REPOSITORY}@${digest}" "${VERSION}"
+          echo "${VERSION} -> ${digest}"

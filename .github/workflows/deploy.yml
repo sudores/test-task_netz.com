@@ -1,0 +1,336 @@
+# ---------------------------------------------------------------------------
+# One environment's promotion, called once per environment by ci.yml.
+#
+# Four jobs, and the split between them is a permissions boundary rather than a
+# readability one. Each job holds the least it can:
+#
+#   publish   AWS credentials, no write access to the repository
+#   promote   write access to the repository, no AWS credentials
+#   gate      neither -- it only makes HTTPS requests to a public hostname
+#   confirm   write access to the repository, no AWS credentials
+#
+# Nothing in this file can reach Kubernetes. Deployment happens because ArgoCD
+# notices a commit, so there is no cluster credential to steal from CI, and the
+# audit answer to "what deployed this" is always a signed commit.
+#
+#
+# Every job runs on a GitHub-hosted runner, pinned to ubuntu-24.04. That is a
+# security decision, not a default: CI is the part of a platform most likely to
+# be compromised -- it executes code it has not reviewed and holds credentials
+# for everything it deploys to -- so it runs on somebody else's disposable VM,
+# outside the network it deploys into, rather than on a self-hosted runner
+# sitting in the VPC with a reusable session on disk. Nothing here needs private
+# network access, and that is a consequence of the other decisions rather than
+# luck. Reasoning, costs and when to revisit:
+# docs/decisions/0009-github-hosted-runners.md.
+#
+# The approval gate is `environment:` on the publish job. It is enforced twice
+# over: GitHub will not start the job until a reviewer approves, and the OIDC
+# token the job then receives carries sub=repo:<org>/<repo>:environment:<env>,
+# which is exactly what the deploy role's trust policy requires -- so a workflow
+# that tried to skip the environment would get a token AWS refuses.
+# ---------------------------------------------------------------------------
+
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Target environment; also the GitHub Environment carrying the approval gate and the per-account variables.
+        type: string
+        required: true
+      digest:
+        description: Image digest to promote. Built once, upstream; never rebuilt here.
+        type: string
+        required: true
+      artifact:
+        description: Name of the workflow artifact holding the OCI layout and the SBOM.
+        type: string
+        required: true
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Publish the built bytes into this account's registry.
+  # -------------------------------------------------------------------------
+  publish:
+    name: publish to ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+
+    permissions:
+      id-token: write
+      contents: read
+
+    outputs:
+      image-repository: ${{ steps.ecr.outputs.image-repository }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: registry session
+        id: ecr
+        uses: ./.github/actions/ecr-session
+        with:
+          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+
+      # The cost guardrail, read before anything is published.
+      #
+      # It is an SSM parameter the deploy role may read and may not write
+      # (tf/modules/guardrails), so a cost incident can stop deploys without
+      # anyone editing a workflow or revoking a role, and the pipeline cannot
+      # un-pause itself. Checked here rather than later because the first
+      # irreversible act of a deploy is putting bytes in a registry.
+      - name: check the deploy pause switch
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          PARAMETER: /zenith-${{ inputs.environment }}/deploys_enabled
+        run: |
+          set -euo pipefail
+
+          enabled="$(aws ssm get-parameter --name "${PARAMETER}" --query 'Parameter.Value' --output text)"
+
+          if [ "${enabled}" != "true" ]; then
+            echo "::error::deploys to ${{ inputs.environment }} are paused (${PARAMETER}=${enabled})."
+            echo "Someone paused them on purpose. Find out why before setting it back to true."
+            exit 1
+          fi
+
+      # crane pushes the manifest byte for byte, so the digest in this registry
+      # is the digest the build produced. The assertion afterwards is not
+      # ceremony: if any step ever converted the format, the digest would change
+      # silently, and the claim that production runs what staging tested would
+      # quietly stop being true. Better to fail here than to discover it during
+      # an incident.
+      - name: push the image
+        env:
+          REPOSITORY: ${{ steps.ecr.outputs.image-repository }}
+          EXPECTED: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+
+          tag="sha-${GITHUB_SHA}"
+
+          # Tags are immutable in these repositories, so a re-run must be a
+          # no-op rather than a failure -- and a tag that exists pointing
+          # somewhere else means two different builds of one commit, which is
+          # a genuine problem and not something to overwrite.
+          if existing="$(crane digest "${REPOSITORY}:${tag}" 2>/dev/null)"; then
+            if [ "${existing}" = "${EXPECTED}" ]; then
+              echo "${tag} already published as ${EXPECTED}"
+            else
+              echo "::error::${REPOSITORY}:${tag} already exists as ${existing}, but this run built ${EXPECTED}."
+              exit 1
+            fi
+          else
+            crane push "${RUNNER_TEMP}/artifact/layout" "${REPOSITORY}:${tag}"
+          fi
+
+          pushed="$(crane digest "${REPOSITORY}:${tag}")"
+          if [ "${pushed}" != "${EXPECTED}" ]; then
+            echo "::error::digest changed on push: built ${EXPECTED}, registry has ${pushed}."
+            echo "Promotion is by digest, so this breaks the guarantee that every environment runs the same bytes."
+            exit 1
+          fi
+
+          echo "published ${REPOSITORY}@${pushed}"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Keyless signing: the identity in the certificate is this workflow at
+      # this commit, issued against GitHub's OIDC token. There is no private key
+      # to store, rotate or leak, and the thing Ratify verifies in-cluster is
+      # "signed by this repository's deploy workflow", which is a far more
+      # useful statement than "signed by a key somebody had".
+      #
+      # Known wart, stated rather than discovered later: cosign stores the
+      # signature and the attestation as tags derived from the digest
+      # (sha256-<hex>.sig, .att) and overwrites them when re-signing. With
+      # immutable tags, re-signing an already-signed digest fails. This pipeline
+      # signs each digest exactly once, so it does not hit that -- and the
+      # durable fix is the OCI 1.1 referrers API, which ECR supports and cosign
+      # can be switched to once it is the default rather than a flag.
+      - name: sign the image and attest its SBOM
+        env:
+          REPOSITORY: ${{ steps.ecr.outputs.image-repository }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+
+          ref="${REPOSITORY}@${DIGEST}"
+
+          cosign sign --yes "${ref}"
+          cosign attest --yes \
+            --type cyclonedx \
+            --predicate "${RUNNER_TEMP}/artifact/sbom.cdx.json" \
+            "${ref}"
+
+          # Verified immediately, against the identity this workflow actually
+          # has. A signature nobody has ever verified is a signature that does
+          # not work, and this is the cheapest possible place to find that out.
+          cosign verify \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/.github/workflows/deploy.yml@" \
+            "${ref}"
+
+  # -------------------------------------------------------------------------
+  # Point the environment's overlay at the digest.
+  # -------------------------------------------------------------------------
+  promote:
+    name: promote ${{ inputs.environment }}
+    needs: publish
+    runs-on: ubuntu-24.04
+
+    # The only job with write access, and it writes one file through one script.
+    # No AWS credentials: a job that changes what runs does not need to be able
+    # to change the infrastructure it runs on.
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The commit is created through the GitHub API, so it is signed by
+      # GitHub's web-flow key and satisfies the ArgoCD AppProject's
+      # signatureKeys check without this pipeline holding a signing key.
+      #
+      # Honest gap, because it cannot be solved inside GitHub: main is protected
+      # and requires review, so the Actions app is a bypass actor on that
+      # ruleset. A bypass is all-or-nothing -- GitHub has no way to say "this
+      # actor may only commit to gitops/apps/**/overlays/**". The compensating
+      # controls are detective rather than preventive: this job's token can only
+      # write, the script only ever touches one path, and
+      # .github/workflows/pr-policy.yml fails any push whose author is the
+      # Actions app and whose diff leaves the overlay paths. The preventive
+      # answer is a separate GitOps repository, which is also where this would
+      # go the moment there is more than one service.
+      - name: set the image digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ needs.publish.outputs.image-repository }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+
+          # The message is the audit trail: the digest, the source commit it was
+          # built from, and the run that decided it was allowed here.
+          message="$(printf '%s\n\n%s\n%s\n' \
+            "deploy(${ENVIRONMENT}): ${DIGEST}" \
+            "Source: ${GITHUB_SHA}" \
+            "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}")"
+
+          scripts/gitops-set-image.sh "${ENVIRONMENT}" "${REPOSITORY}" "${DIGEST}" "${message}"
+
+  # -------------------------------------------------------------------------
+  # Prove it serves traffic.
+  # -------------------------------------------------------------------------
+  gate:
+    name: health gate ${{ inputs.environment }}
+    needs: promote
+    runs-on: ubuntu-24.04
+
+    # Nothing. This job waits and makes HTTPS requests to a public hostname; it
+    # has no business being able to do anything else, and a gate with
+    # credentials is a gate that can be made to lie.
+    permissions: {}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The window has to outlast the canary, or phase 3 fails a rollout that
+      # is merely still in progress. Production's canary has more steps and a
+      # longer pause between them, so it gets the longer window; the numbers are
+      # kept next to the Rollout's steps in
+      # gitops/apps/checkout/base/rollout.yaml.
+      #
+      # 2% is the same error budget as the five-minute alert in dashboards.md,
+      # deliberately: a deploy that would page somebody should not pass a gate.
+      - name: probe the new digest
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          DIGEST: ${{ inputs.digest }}
+          WINDOW: ${{ inputs.environment == 'prod' && '600' || '300' }}
+        run: |
+          set -euo pipefail
+
+          # The hostname comes from the overlay's own Ingress, not from a
+          # GitHub variable -- see scripts/app-fqdn.sh for why that matters.
+          fqdn="$(scripts/app-fqdn.sh "${ENVIRONMENT}")"
+          scripts/healthgate.sh "${fqdn}" "${DIGEST}" "${WINDOW}" 2
+
+  # -------------------------------------------------------------------------
+  # Record what is known to work.
+  # -------------------------------------------------------------------------
+  confirm:
+    name: record known-good ${{ inputs.environment }}
+    needs: [publish, gate]
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Written only after the gate passed, and that ordering is the entire
+      # value of the file: it is not "the last thing we deployed", it is "the
+      # last thing we deployed that then served production traffic without
+      # breaching its error budget". That distinction is what makes the rollback
+      # target trustworthy -- rolling back to the previous commit would, after
+      # two bad deploys in a row, roll back to another bad deploy.
+      - name: write known-good.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ needs.publish.outputs.image-repository }}
+        run: |
+          set -euo pipefail
+
+          path="gitops/apps/checkout/overlays/${{ inputs.environment }}/known-good.json"
+
+          jq -n \
+            --arg digest "${{ inputs.digest }}" \
+            --arg repository "${REPOSITORY}" \
+            --arg revision "${GITHUB_SHA}" \
+            --arg confirmed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg run "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '{digest: $digest, repository: $repository, revision: $revision, confirmed_at: $confirmed_at, run: $run}' \
+            > "${RUNNER_TEMP}/known-good.json"
+
+          scripts/gitops-commit-file.sh \
+            "${path}" \
+            "${RUNNER_TEMP}/known-good.json" \
+            "chore(${{ inputs.environment }}): known-good ${{ inputs.digest }}"
+
+  # -------------------------------------------------------------------------
+  # Roll back if the gate failed.
+  # -------------------------------------------------------------------------
+  #
+  # Only on a gate failure, and deliberately not on a publish or promote
+  # failure: if publishing failed, nothing changed, and if the overlay commit
+  # failed there is nothing to undo. Automatically reverting a deploy that never
+  # happened is how a rollback becomes the incident.
+  rollback:
+    name: rollback ${{ inputs.environment }}
+    needs: gate
+    if: failure() && needs.gate.result == 'failure'
+    uses: ./.github/workflows/rollback.yml
+    with:
+      environment: ${{ inputs.environment }}
+      reason: automatic -- health gate failed for ${{ inputs.digest }}
+    permissions:
+      contents: write
