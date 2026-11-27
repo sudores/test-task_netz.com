@@ -22,7 +22,7 @@ metadata:
     # than orphaning it.
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: {{ .Values.project.name }}
+  project: {{ .Values.projects.root.name }}
 
   source:
     repoURL: {{ .Values.global.repoURL }}

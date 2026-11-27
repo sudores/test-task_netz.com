@@ -1,51 +1,86 @@
-# The trust boundary for everything this chart deploys. An Application outside
-# this project cannot be created by this chart, and an Application inside it
-# cannot pull from a repository that is not listed here.
+# The trust boundaries for everything this chart deploys.
+#
+# Three projects, not one, because the root, the add-ons and the workloads need
+# three different privileges and a single project grants every Application the
+# union of them -- which is cluster-admin. The reasoning, the mechanics ArgoCD
+# applies to these lists, and the derivation of the add-on project's
+# cluster-scoped list are in values.yaml and charts/platform/README.md.
+#
+# Rendered from one template because the three must not drift in the parts that
+# should be identical: the signature keys, the destination server, and the fact
+# that none of them can be deleted out from under its Applications.
+{{- range $id := list "root" "addons" "tenants" }}
+{{- $project := index $.Values.projects $id }}
+---
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
-  name: {{ .Values.project.name }}
+  name: {{ $project.name }}
   namespace: argocd
   labels:
-    {{- include "platform.labels" . | nindent 4 }}
+    {{- include "platform.labels" $ | nindent 4 }}
+    zenith.ai/project-role: {{ $id }}
   annotations:
-    # The project must exist before any Application that references it.
+    # Every project must exist before any Application that references it.
     argocd.argoproj.io/sync-wave: "-10"
-    # Deleting the project would orphan every application in it.
+    # Deleting a project would orphan every application in it.
     argocd.argoproj.io/sync-options: Delete=false
 spec:
-  description: {{ .Values.project.description | quote }}
+  description: {{ $project.description | quote }}
 
   sourceRepos:
-    {{- toYaml .Values.project.sourceRepos | nindent 4 }}
+    {{- toYaml $project.sourceRepos | nindent 4 }}
 
+  # The server is global.destinationServer for every project: this chart
+  # installs into the cluster it runs in, and a second cluster would be a second
+  # install. Only the namespace list differs, so only the namespace list is
+  # written per project.
   destinations:
-    {{- toYaml .Values.project.destinations | nindent 4 }}
+    {{- range $project.destinationNamespaces }}
+    - server: {{ $.Values.global.destinationServer }}
+      namespace: {{ . | quote }}
+    {{- end }}
 
+  # An empty list here denies every cluster-scoped resource, which is what two
+  # of the three projects want. Written explicitly as `[]` rather than omitted,
+  # because an absent field reads as an oversight and this one is the control.
+  {{- if $project.clusterResourceWhitelist }}
   clusterResourceWhitelist:
-    {{- toYaml .Values.project.clusterResourceWhitelist | nindent 4 }}
+    {{- toYaml $project.clusterResourceWhitelist | nindent 4 }}
+  {{- else }}
+  clusterResourceWhitelist: []
+  {{- end }}
 
-  # Nothing in Git should ever create these. Credentials arrive through
-  # External Secrets from Secrets Manager, and RBAC is managed by the platform,
-  # not by an application's own manifests.
+  {{- with $project.clusterResourceBlacklist }}
+  # Denied regardless of the whitelist, which is what makes this a tripwire
+  # against a future widening rather than a duplicate of it.
+  clusterResourceBlacklist:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  {{- with $project.namespaceResourceWhitelist }}
+  # Namespaced kinds this project may create. A whitelist, so a kind nobody
+  # listed is refused rather than needing to have been predicted.
+  namespaceResourceWhitelist:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  {{- with $project.namespaceResourceBlacklist }}
   namespaceResourceBlacklist:
-    - group: ""
-      kind: Secret
-    - group: rbac.authorization.k8s.io
-      kind: ClusterRole
-    - group: rbac.authorization.k8s.io
-      kind: ClusterRoleBinding
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 
-  {{- with .Values.project.signatureKeys }}
+  {{- with $.Values.projects.signatureKeys }}
   # ArgoCD refuses to sync a revision that is not signed by one of these keys,
-  # verified against the keys loaded into argocd-gpg-keys-cm.
+  # verified against the keys loaded into argocd-gpg-keys-cm. What that proves,
+  # and what it does not, is in values.yaml next to the key id.
   signatureKeys:
     {{- range . }}
     - keyID: {{ . | quote }}
     {{- end }}
   {{- end }}
 
-  {{- with .Values.project.roles }}
+  {{- with $project.roles }}
   roles:
     {{- range . }}
     - name: {{ .name }}
@@ -58,3 +93,4 @@ spec:
         {{- toYaml .policies | nindent 8 }}
     {{- end }}
   {{- end }}
+{{- end }}

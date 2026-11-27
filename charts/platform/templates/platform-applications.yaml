@@ -25,7 +25,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: {{ $.Values.project.name }}
+  project: {{ $.Values.projects.addons.name }}
 
   source:
     {{- if .chart }}
@@ -55,7 +55,12 @@ spec:
 
   destination:
     server: {{ $.Values.global.destinationServer }}
-    namespace: {{ .namespace | default "argocd" }}
+    # Required rather than defaulted to argocd. The add-on project does not list
+    # argocd as a destination -- an add-on that could write there could rewrite
+    # ArgoCD's own RBAC -- so a defaulted entry would fail at sync with a
+    # message about project permissions. This fails at `helm template` instead,
+    # in the pull request that added the add-on.
+    namespace: {{ .namespace | required (printf "apps[%s] must name its destination namespace" .name) }}
 
   {{- include "platform.syncPolicy" $ | nindent 2 }}
 

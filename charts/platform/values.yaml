@@ -54,74 +54,444 @@ platformPool:
       effect: NoSchedule
 
 # ---------------------------------------------------------------------------
-# Project: the trust boundary. Applications may only come from these repos and
-# may only write to these destinations.
+# Projects: the trust boundary, split three ways.
+#
+# One AppProject cannot describe this platform, because the three things ArgoCD
+# deploys here need three different privileges:
+#
+#   platform-root     manages this chart, so it writes AppProjects and
+#                     Applications and nothing else
+#   platform          installs upstream add-ons, so it writes CRDs,
+#                     ClusterRoles and admission webhooks
+#   platform-tenants  deploys merchant workloads into one namespace and needs
+#                     nothing cluster-scoped at all
+#
+# Collapsed into one project, every Application gets the union of those, and the
+# union is cluster-admin: an Application that may write a ClusterRoleBinding
+# into any namespace can grant itself anything. That matters here specifically
+# because the pipeline commits to gitops/apps/checkout/overlays/** without
+# review (.github/rulesets/README.md) -- so that path is the least-reviewed
+# input to this cluster, and it is now in the project that may create nine
+# namespaced kinds in one namespace and no cluster-scoped kind at all.
+#
+# Two mechanics decide what these lists do. Both were got wrong by the single
+# project this replaces, and both are worth knowing before editing them:
+#
+#   * ArgoCD chooses the list by the *resource's* scope, not by what the
+#     manifest asks for. A ClusterRole is cluster-scoped even with a
+#     `metadata.namespace` on it, so it is checked against
+#     clusterResourceWhitelist / clusterResourceBlacklist -- which is why
+#     ClusterRole in a namespaceResourceBlacklist was a no-op, and why it read
+#     as a control while `*/*` permitted everything.
+#   * `destinations` is checked against the namespace of each resource in an
+#     Application as well as against the Application's own destination, so
+#     enumerating it is what refuses a manifest that names `kube-system`.
+#     Cluster-scoped resources have no namespace and are not covered by it; the
+#     cluster lists are the only thing standing in front of them.
+#
+# The limit of all of it, stated once rather than left implied: these lists
+# govern what ArgoCD applies. They say nothing about what an add-on's own
+# controller does afterwards with the ClusterRole it legitimately installed.
+# charts/platform/README.md carries that argument and the derivation of the
+# cluster list below.
 # ---------------------------------------------------------------------------
-project:
-  name: platform
-  description: Zenith checkout platform
-
-  # Every repository an Application in this project may pull from. The Git
-  # repository plus the upstream chart repositories the add-ons come from.
+projects:
+  # Commit signature verification, identical for all three projects. ArgoCD
+  # refuses to sync a revision that is not signed by one of these GPG key ids,
+  # checked against the keys in the argocd-gpg-keys-cm ConfigMap -- the "key
+  # database" that modules/gitops populates.
   #
-  # This list is not boilerplate: an Application whose source is not listed here
-  # fails to sync. So adding an add-on means adding its chart repository here,
-  # deliberately -- which is the point. The alternative is `*`, and an AppProject
-  # that accepts any repository accepts any author.
-  sourceRepos:
-    - https://github.com/zenith-ai/checkout-platform.git
-    - https://open-policy-agent.github.io/gatekeeper/charts
-    - ghcr.io/ratify-project/ratify-chart
-    - https://charts.external-secrets.io
-    - https://argoproj.github.io/argo-helm
-    - https://aquasecurity.github.io/helm-charts
-    - https://victoriametrics.github.io/helm-charts
-    - https://open-telemetry.github.io/opentelemetry-helm-charts
-
-  # Deliberately NOT "*": an AppProject that accepts any repo is an AppProject
-  # that accepts any author.
-  destinations:
-    - server: https://kubernetes.default.svc
-      namespace: "*"
-
-  clusterResourceWhitelist:
-    - group: "*"
-      kind: "*"
-
-  # Commit signature verification. ArgoCD refuses to sync a revision that is
-  # not signed by one of these GPG key ids, checking against the keys in the
-  # argocd-gpg-keys-cm ConfigMap -- the "key database" that modules/gitops
-  # populates.
+  # 4AEE18F83AFDEB23 is GitHub's published web-flow key, and being precise about
+  # what that proves matters, because it is easy to overclaim: a commit signed
+  # with it was created through GitHub's own API or web UI. It conveys no
+  # authorship at all -- every commit made through the web UI by anybody is
+  # signed with this one key -- so this is tamper-evidence about the *path* a
+  # commit took, not a second opinion about who wrote it. What it does refuse is
+  # a commit pushed with Git directly: a stolen deploy key, or a compromised
+  # repo-server rewriting history, cannot produce one that satisfies this.
   #
-  # PLACEHOLDER key id. Two things to know before enabling this:
-  #   - It only applies to targetRevision values that are branches or tags,
-  #     not to a commit SHA.
-  #   - CI's own commits to this repo must therefore be signed. They are, by
-  #     being created through the GitHub API, which signs with GitHub's
-  #     web-flow key -- so there is no bot private key to manage or leak.
+  # Authorship is answered by the other check, commit-signatures.yml against
+  # .github/allowed-signers, and that is GitHub's word for both halves. So this
+  # is one trust root observed twice, not two trust roots. Making it two needs a
+  # signing key GitHub does not hold, which means a key to store, rotate and
+  # leak; this platform chose no key over independent authorship, and that is
+  # the trade rather than an oversight.
+  #
+  # Two further limits: it applies only when targetRevision is a branch or a
+  # tag, never a commit SHA, and only to Git sources -- the add-ons below come
+  # from chart repositories and are covered by their version pins instead
+  # (docs/supply-chain-pins.md).
   signatureKeys:
-    - 4AEE18F83AFDEB23  # PLACEHOLDER: GitHub web-flow signing key id
+    # The key material itself is loaded by tf/modules/gitops from
+    # var.gpg_public_keys, which is empty until someone populates it.
+    - 4AEE18F83AFDEB23
 
-  # Project-level RBAC, in addition to the server-level policy.csv that
-  # modules/gitops installs. Explicit and small: the only privileged verb
-  # granted to humans is sync, and only to release managers.
-  roles:
-    - name: release-manager
-      description: May sync and roll back applications in this project
-      groups:
-        - zenith:release-managers
-      policies:
-        - p, proj:platform:release-manager, applications, sync, platform/*, allow
-        - p, proj:platform:release-manager, applications, action/*, platform/*, allow
-        - p, proj:platform:release-manager, applications, get, platform/*, allow
+  # -------------------------------------------------------------------------
+  # The self-managing root.
+  #
+  # One Application lives here: platform-root, which renders this chart. It
+  # therefore writes the two AppProjects below and the Applications in them,
+  # which makes it the most privileged project of the three even though its
+  # resource lists are the smallest.
+  #
+  # That is irreducible -- something has to own the trust boundary, and whatever
+  # owns it can widen it. What stands in front of it is not an ArgoCD control at
+  # all: charts/platform/** requires review from CODEOWNERS and the pipeline
+  # cannot write to it. Worth knowing when reading the lists below, because
+  # their narrowness is not what protects this.
+  # -------------------------------------------------------------------------
+  root:
+    name: platform-root
+    description: Zenith platform, self-management
 
-    - name: developer
-      description: Read-only
-      groups:
-        - zenith:developers
-      policies:
-        - p, proj:platform:developer, applications, get, platform/*, allow
-        - p, proj:platform:developer, logs, get, platform/*, allow
+    # This repository only. The root never installs an upstream chart.
+    sourceRepos:
+      - https://github.com/zenith-ai/checkout-platform.git
+
+    # argocd for the projects and applications; checkout for the workload's
+    # service account, which is the one object in this chart that is not an
+    # ArgoCD resource because its IRSA annotation carries an account id
+    # (templates/workload-serviceaccount.yaml).
+    destinationNamespaces:
+      - argocd
+      - checkout
+
+    # Nothing. This chart creates no cluster-scoped object, and an empty list in
+    # ArgoCD means "no cluster-scoped resource is permitted" rather than "no
+    # opinion" -- it is the default a fresh project gets, and it is correct.
+    clusterResourceWhitelist: []
+
+    # Exactly what this chart contains, as a whitelist rather than a blacklist,
+    # because the contents are a closed set a reviewer can check against
+    # `helm template`: four kinds, and a fifth would be a deliberate change to
+    # this file.
+    namespaceResourceWhitelist:
+      - group: argoproj.io
+        kind: AppProject
+      - group: argoproj.io
+        kind: Application
+      - group: argoproj.io
+        kind: ApplicationSet
+      - group: ""
+        kind: ServiceAccount
+
+    # No sync role. Syncing the root is what reasserts the trust boundary, and
+    # no human needs to do that by hand -- the server-level platform-admin
+    # policy in modules/gitops is the path for it, and it is the one that gets
+    # audited.
+    roles:
+      - name: developer
+        description: Read-only
+        groups:
+          - zenith:developers
+        policies:
+          - p, proj:platform-root:developer, applications, get, platform-root/*, allow
+
+  # -------------------------------------------------------------------------
+  # Platform add-ons.
+  #
+  # The project that genuinely needs cluster-scoped write access: Gatekeeper,
+  # External Secrets, Argo Rollouts, Ratify, trivy-operator and the
+  # VictoriaMetrics stack all install CRDs, ClusterRoles and admission webhooks,
+  # and an add-on that cannot do that is not installed.
+  #
+  # It keeps the name `platform` so the server-level RBAC in modules/gitops
+  # (policy.csv, scoped to `platform/*`) keeps working unchanged. The two new
+  # projects need rows added there, which is a Terraform change and is written
+  # out in charts/platform/README.md.
+  # -------------------------------------------------------------------------
+  addons:
+    name: platform
+    description: Zenith checkout platform add-ons
+
+    # Every repository an Application in this project may pull from: this Git
+    # repository plus the upstream chart repositories the add-ons come from.
+    #
+    # Deliberately NOT "*": an AppProject that accepts any repo is an AppProject
+    # that accepts any author. An Application whose source is not listed here
+    # fails to sync, so adding an add-on means adding its chart repository here
+    # deliberately -- which is the point.
+    sourceRepos:
+      - https://github.com/zenith-ai/checkout-platform.git
+      - https://open-policy-agent.github.io/gatekeeper/charts
+      - ghcr.io/ratify-project/ratify-chart
+      - https://charts.external-secrets.io
+      - https://argoproj.github.io/argo-helm
+      - https://aquasecurity.github.io/helm-charts
+      - https://victoriametrics.github.io/helm-charts
+      - https://open-telemetry.github.io/opentelemetry-helm-charts
+
+    # One namespace per add-on, and nothing else. Two absences are the point:
+    #
+    #   argocd       an add-on that could write here could replace argocd-cm or
+    #                argocd-rbac-cm -- ArgoCD's own authorisation -- or create
+    #                an Application in a project of its choosing. No add-on
+    #                needs it, so it is not listed, which is why the
+    #                `namespaces` application below declares `checkout` as its
+    #                destination rather than defaulting to argocd.
+    #   kube-system  nothing here belongs there, and it is where a
+    #                privileged-by-default service account is cheapest to find.
+    #
+    # `checkout` is listed because the LimitRange and the ResourceQuota in
+    # gitops/platform/namespaces name it explicitly. That is the one overlap
+    # between this project and the tenant namespace and it is deliberate:
+    # quotas are platform policy applied to a tenant, so a tenant must not own
+    # them. The cost is that an add-on Application could write some other
+    # namespaced object into `checkout` -- and adding an add-on is a reviewed
+    # change to this file, which is the control that applies there.
+    destinationNamespaces:
+      - gatekeeper-system
+      - ratify-system
+      - external-secrets
+      - argo-rollouts
+      - trivy-system
+      - observability
+      - checkout
+
+    # The cluster-scoped kinds the add-ons in `apps` below actually create,
+    # enumerated. Every line is here because something in this file needs it,
+    # and charts/platform/README.md derives the list add-on by add-on so it can
+    # be defended rather than trusted.
+    #
+    # The failure mode of a list that is too narrow is the acceptable one: a
+    # chart upgrade that starts shipping a new cluster-scoped kind fails to sync
+    # with "resource ... is not permitted in project", naming the kind. The
+    # failure mode of `*/*` was a ClusterRoleBinding to cluster-admin arriving
+    # in a single merged manifest.
+    #
+    # There is no clusterResourceBlacklist here, and that is a decision rather
+    # than an omission: against an enumerated whitelist a blacklist forbids what
+    # is already forbidden, and a redundant list reads as a control it is not.
+    # The kinds one would want to blacklist are exactly the ones the add-ons
+    # install -- ClusterRole and ClusterRoleBinding above all -- so for those
+    # the answer is not a project list at all but the Gatekeeper constraint in
+    # policy/constraints/cluster-admin-bindings.yaml, which refuses a binding to
+    # cluster-admin whatever creates it.
+    clusterResourceWhitelist:
+      # gitops/platform/namespaces. A Namespace is cluster-scoped, so creating
+      # one is permitted here -- writing anything into it is not, because
+      # destinationNamespaces above is enumerated.
+      - group: ""
+        kind: Namespace
+
+      # Gatekeeper, External Secrets, Argo Rollouts, Ratify, trivy-operator and
+      # the VictoriaMetrics stack all ship CRDs; installCRDs is true for three
+      # of them in this file.
+      - group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+
+      # All six add-on charts create both. A controller with no ClusterRole
+      # cannot watch the resources it exists to watch, which is why this pair
+      # cannot simply be forbidden and why the finding that suggested it is only
+      # half right.
+      - group: rbac.authorization.k8s.io
+        kind: ClusterRole
+      - group: rbac.authorization.k8s.io
+        kind: ClusterRoleBinding
+
+      # Gatekeeper's two webhooks and External Secrets' validating webhooks.
+      # Both kinds already appear in ignoreDifferences in
+      # templates/platform-applications.yaml for their rotated CA bundles, which
+      # is independent corroboration that they are installed from here.
+      - group: admissionregistration.k8s.io
+        kind: ValidatingWebhookConfiguration
+      - group: admissionregistration.k8s.io
+        kind: MutatingWebhookConfiguration
+
+      # policy/, the gatekeeper-policies application. ConstraintTemplates are
+      # cluster-scoped and so are the constraints they generate -- whose kinds
+      # cannot be enumerated here, because each one is created by its template
+      # at sync time. A wildcard kind inside one group is a narrow grant: that
+      # group contains nothing but constraints.
+      - group: templates.gatekeeper.sh
+        kind: ConstraintTemplate
+      - group: constraints.gatekeeper.sh
+        kind: "*"
+
+      # Gatekeeper's mutation kinds (mutations.gatekeeper.sh) and
+      # expansion.gatekeeper.sh are deliberately absent: nothing here installs a
+      # mutator, and a mutator rewrites manifests after they were reviewed.
+      # Gatekeeper's own controller generates ValidatingAdmissionPolicy objects
+      # at runtime with its own RBAC, which no project list governs.
+
+      # Ratify registers itself as a Gatekeeper external data provider, and the
+      # Provider CR is cluster-scoped.
+      - group: externaldata.gatekeeper.sh
+        kind: Provider
+
+      # gitops/platform/ratify, plus whatever trust configuration the Ratify
+      # chart ships for the values set below. Ratify's cluster-wide CRs -- Store,
+      # Verifier, Policy, KeyManagementProvider, CertificateStore -- live in this
+      # one group, and its Namespaced* variants are namespaced and fall under the
+      # namespace lists instead. The group is granted rather than each kind
+      # guessed at, because which of them the chart creates depends on its
+      # values; it has been confirmed for the two this repository writes itself.
+      - group: config.ratify.deislabs.io
+        kind: "*"
+
+    # Delegation and credentials, which arrive by other means or not at all.
+    #
+    # `Secret` is *not* in this list, and that is not an oversight: the add-on
+    # charts ship Secret objects -- Grafana's generated admin password,
+    # Gatekeeper's empty webhook-certificate placeholder, trivy-operator's
+    # config -- so blacklisting it here would stop the platform installing. The
+    # workload's credentials are a different matter and are refused in the
+    # tenant project below, which is where a Secret committed to this repository
+    # would actually be aimed.
+    namespaceResourceBlacklist:
+      # No add-on creates an Application, an AppProject or an ApplicationSet.
+      # One that could would be choosing its own privileges.
+      - group: argoproj.io
+        kind: Application
+      - group: argoproj.io
+        kind: AppProject
+      - group: argoproj.io
+        kind: ApplicationSet
+
+      # No add-on reads a platform secret out of Secrets Manager either. The
+      # External Secrets controller's IRSA role can read every secret this
+      # platform has, zenith-<env>/cloudflare included, so an ExternalSecret is
+      # a request for any one of them -- see the tenant project below and
+      # policy/constraints/checkout-secret-paths.yaml.
+      - group: external-secrets.io
+        kind: ExternalSecret
+      - group: external-secrets.io
+        kind: SecretStore
+      - group: external-secrets.io
+        kind: PushSecret
+
+    roles:
+      - name: release-manager
+        description: May sync and roll back add-on applications
+        groups:
+          - zenith:release-managers
+        policies:
+          - p, proj:platform:release-manager, applications, sync, platform/*, allow
+          - p, proj:platform:release-manager, applications, action/*, platform/*, allow
+          - p, proj:platform:release-manager, applications, get, platform/*, allow
+
+      - name: developer
+        description: Read-only
+        groups:
+          - zenith:developers
+        policies:
+          - p, proj:platform:developer, applications, get, platform/*, allow
+          - p, proj:platform:developer, logs, get, platform/*, allow
+
+  # -------------------------------------------------------------------------
+  # Merchant workloads.
+  #
+  # The project holding the one path the pipeline can write to, and therefore
+  # the one that has to be narrow. It deploys into a single namespace, may
+  # create nine namespaced kinds, and may not create a cluster-scoped resource
+  # of any kind.
+  #
+  # On a multi-tenant platform this is also where per-tenant isolation grows: a
+  # project per merchant tier, one destination namespace each, generated from
+  # the same `workloads.tiers` list the ApplicationSet uses. Today there is one
+  # tier, so there is one project -- the shape is already right for the second,
+  # and the thing that is still missing is a namespace per tier.
+  # -------------------------------------------------------------------------
+  tenants:
+    name: platform-tenants
+    description: Zenith merchant workloads
+
+    # This repository only. A workload has no business installing a chart from
+    # the internet, so the add-ons' chart repositories are not listed here.
+    sourceRepos:
+      - https://github.com/zenith-ai/checkout-platform.git
+
+    destinationNamespaces:
+      - checkout
+
+    # Nothing, and this is the line that closes the escalation: a tenant
+    # Application cannot create a ClusterRole, a ClusterRoleBinding, a CRD, an
+    # admission webhook or a ClusterSecretStore, whatever a merged manifest
+    # asks for.
+    clusterResourceWhitelist: []
+
+    # Redundant today, deliberately. The empty whitelist above already denies
+    # every cluster-scoped kind; these entries are the tripwire that survives
+    # someone adding a line to it, because ArgoCD denies anything the blacklist
+    # matches regardless of the whitelist. They are the kinds that turn write
+    # access into cluster-admin.
+    clusterResourceBlacklist:
+      - group: rbac.authorization.k8s.io
+        kind: ClusterRole
+      - group: rbac.authorization.k8s.io
+        kind: ClusterRoleBinding
+      - group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+      - group: admissionregistration.k8s.io
+        kind: ValidatingWebhookConfiguration
+      - group: admissionregistration.k8s.io
+        kind: MutatingWebhookConfiguration
+      # A cluster-scoped store is usable from any namespace by anything that can
+      # create an ExternalSecret, which is the escalation the overlays' own
+      # comments describe avoiding. Here it is refused rather than merely not
+      # used.
+      - group: external-secrets.io
+        kind: ClusterSecretStore
+      - group: external-secrets.io
+        kind: ClusterExternalSecret
+
+    # Exactly what `kubectl kustomize gitops/apps/checkout/overlays/prod`
+    # renders, and nothing else. A whitelist rather than the blacklist it
+    # replaces, because a blacklist has to guess what to forbid -- and it
+    # guessed `Secret` while leaving `ExternalSecret`, which asks the External
+    # Secrets controller to fetch a secret on your behalf and is the same
+    # capability with one more step.
+    #
+    # `Secret` is absent, so a Secret committed to this repository is still
+    # refused -- now by omission, which cannot be defeated by adding a kind.
+    # `ServiceAccount` is absent too: the workload's is created by this chart
+    # because its IRSA annotation carries an account id, and a tenant that could
+    # create service accounts could annotate one with any role ARN it liked.
+    #
+    # The cost is real: a workload that needs a tenth kind does not fail in
+    # review, it fails at sync with the kind named. That is the trade, and
+    # regenerating the list is one `kubectl kustomize | yq '.kind'`.
+    namespaceResourceWhitelist:
+      - group: argoproj.io
+        kind: Rollout
+      - group: argoproj.io
+        kind: AnalysisTemplate
+      - group: ""
+        kind: Service
+      - group: ""
+        kind: ConfigMap
+      - group: networking.k8s.io
+        kind: Ingress
+      - group: policy
+        kind: PodDisruptionBudget
+      - group: operator.victoriametrics.com
+        kind: VMServiceScrape
+      # The namespaced store and the secret it pulls. Which remote paths it may
+      # name is not expressible in an AppProject, so it is enforced at admission
+      # by policy/constraints/checkout-secret-paths.yaml -- necessary because the
+      # controller that reads them can read every secret this platform has.
+      - group: external-secrets.io
+        kind: SecretStore
+      - group: external-secrets.io
+        kind: ExternalSecret
+
+    roles:
+      - name: release-manager
+        description: May sync and roll back workload applications
+        groups:
+          - zenith:release-managers
+        policies:
+          - p, proj:platform-tenants:release-manager, applications, sync, platform-tenants/*, allow
+          - p, proj:platform-tenants:release-manager, applications, action/*, platform-tenants/*, allow
+          - p, proj:platform-tenants:release-manager, applications, get, platform-tenants/*, allow
+
+      - name: developer
+        description: Read-only
+        groups:
+          - zenith:developers
+        policies:
+          - p, proj:platform-tenants:developer, applications, get, platform-tenants/*, allow
+          - p, proj:platform-tenants:developer, logs, get, platform-tenants/*, allow
 
 # ---------------------------------------------------------------------------
 # Sync behaviour shared by every Application below.
@@ -174,6 +544,14 @@ apps:
   - name: namespaces
     path: gitops/platform/namespaces
     wave: -2
+    # Namespaces are cluster-scoped, so an Application's destination namespace
+    # does not decide where they land -- it decides where a resource that names
+    # no namespace lands, and it is one of the namespaces the project must
+    # permit. `checkout` rather than the old default of `argocd`, because the
+    # LimitRange and the ResourceQuota in that directory name `checkout`
+    # explicitly and because the add-on project deliberately cannot write to
+    # `argocd` at all (see projects.addons.destinationNamespaces).
+    namespace: checkout
 
   # --- wave -1: controllers ------------------------------------------------
 
