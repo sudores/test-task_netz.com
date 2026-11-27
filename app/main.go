@@ -1,6 +1,6 @@
 // Zenith checkout service -- the demo workload the platform exists to carry.
 //
-// Two deliberate properties, both of which exist to serve the pipeline rather
+// Three deliberate properties, all of which exist to serve the pipeline rather
 // than the product:
 //
 //  1. The dependency graph is empty. Standard library only, so there is no
@@ -14,6 +14,13 @@
 //     on "the revision I just pushed is the one answering requests" without
 //     holding any cluster credentials -- it asks the question from outside,
 //     the same way a user would.
+//
+//  3. There are two listeners. The probes, /version and the one business
+//     endpoint are on the port the Ingress exposes; /metrics is on a second
+//     port it never points at. A scrape target that names the running image
+//     digest and the whole route table is reconnaissance for anyone outside
+//     and of no use to a merchant, and the in-cluster scraper can reach a pod
+//     port directly without the Ingress being involved at all.
 package main
 
 import (
@@ -22,11 +29,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -49,49 +60,41 @@ var buildDigest = os.Getenv("IMAGE_DIGEST")
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	app := &server{log: log, metrics: newMetrics()}
+	app := &server{
+		log:     log,
+		metrics: newMetrics(buildDigest),
+		tenants: newTenancy(log),
+	}
 	app.ready.Store(true)
 
-	mux := http.NewServeMux()
+	if !app.tenants.configured() {
+		// With no host-to-merchant mapping there is nothing to bind a checkout
+		// to, so every merchant_id is accepted -- the right default for a local
+		// run and the wrong one in a cluster. One warn line at startup is the
+		// cheapest way for "the overlay forgot TENANT_HOSTS" to be visible in
+		// the pod's first log line rather than during an incident.
+		log.Warn("tenant binding disabled: neither TENANT_HOSTS nor SHARED_HOSTS is set, so POST /api/checkout accepts any merchant_id")
+	}
 
-	// Liveness. Deliberately the cheapest possible answer: it must not touch a
-	// database, a cache or anything else that can be slow, because a liveness
-	// probe that depends on a dependency turns that dependency's latency into
-	// a restart loop across every pod at once.
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-
-	// Readiness. Separate from liveness because they answer different
-	// questions: "should I be killed" and "should I be sent traffic". This one
-	// flips to 503 the moment a shutdown starts, so the load balancer drains
-	// the pod before the listener closes.
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if !app.ready.Load() {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
-	})
-
-	// What the promotion gate reads.
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{
-			"revision": buildRevision,
-			"digest":   buildDigest,
-		})
-	})
-
-	mux.HandleFunc("GET /metrics", app.metrics.serve)
-	mux.HandleFunc("POST /api/checkout", app.checkout)
-
-	addr := ":" + envOr("PORT", "8080")
-	srv := &http.Server{
-		Handler: app.instrument(mux),
-		Addr:    addr,
+	public := &http.Server{
+		Addr:    ":" + envOr("PORT", "8080"),
+		Handler: app.instrument(app.publicRoutes()),
 
 		// Unbounded header and body reads are how a single slow client holds a
 		// goroutine open; these are the cheapest backstop there is.
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	// Same timeouts on the operational listener. It is only reachable from
+	// inside the cluster, but "only reachable from inside the cluster" is a
+	// property of a NetworkPolicy nobody has written yet, not of this process.
+	admin := &http.Server{
+		Addr:    ":" + envOr("METRICS_PORT", "9090"),
+		Handler: app.instrument(app.adminRoutes()),
+
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -117,13 +120,33 @@ func main() {
 
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
+		if err := public.Shutdown(shutdownCtx); err != nil {
 			log.Error("graceful shutdown failed", "error", err)
+		}
+
+		// The scrape listener closes last, so the final scrape of a pod that is
+		// draining still reports the requests it served while draining. Closing
+		// it first would hide exactly the window a rollout is judged on.
+		if err := admin.Shutdown(shutdownCtx); err != nil {
+			log.Error("graceful shutdown of the metrics listener failed", "error", err)
 		}
 	}()
 
-	log.Info("listening", "addr", addr, "revision", buildRevision, "digest", buildDigest)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	go func() {
+		log.Info("listening for scrapes", "addr", admin.Addr)
+		if err := admin.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			// Fatal on purpose. A pod that serves traffic but cannot be scraped
+			// is invisible to the canary analysis, and an analysis that measures
+			// nothing approves everything -- so the safe failure is no pod
+			// rather than an unmeasured one. Exiting here fails the startup
+			// probe and stops the rollout.
+			log.Error("metrics listener stopped", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	log.Info("listening", "addr", public.Addr, "revision", buildRevision, "digest", buildDigest)
+	if err := public.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
@@ -133,7 +156,68 @@ func main() {
 type server struct {
 	log     *slog.Logger
 	metrics *metrics
+	tenants *tenancy
 	ready   atomic.Bool
+}
+
+// publicRoutes is the surface the Ingress exposes. The tests build their
+// handler with this function rather than with their own copy of the route
+// table: a copied route table is how a routing test keeps passing after the
+// routing it was meant to cover has moved.
+func (s *server) publicRoutes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
+	mux.HandleFunc("GET /version", s.version)
+	mux.HandleFunc("POST /api/checkout", s.checkout)
+	return mux
+}
+
+// adminRoutes is the surface only the cluster sees: the scrape target, on a
+// port no Ingress rule names. The probes are deliberately not duplicated here
+// -- the kubelet and the ALB look for them on the service port, and two places
+// to answer "am I ready" is one place to answer it differently.
+func (s *server) adminRoutes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", s.metrics.serve)
+	return mux
+}
+
+// Liveness. Deliberately the cheapest possible answer: it must not touch a
+// database, a cache or anything else that can be slow, because a liveness
+// probe that depends on a dependency turns that dependency's latency into a
+// restart loop across every pod at once.
+func (s *server) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// Readiness. Separate from liveness because they answer different questions:
+// "should I be killed" and "should I be sent traffic". This one flips to 503
+// the moment a shutdown starts, so the load balancer drains the pod before the
+// listener closes.
+func (s *server) readyz(w http.ResponseWriter, _ *http.Request) {
+	if !s.ready.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+// What the promotion gate reads.
+//
+// This one stays on the public listener, with the exposure that implies: it
+// names the commit and the image digest, which is enough to map a running pod
+// to public source. It is here because scripts/healthgate.sh asks for it from a
+// GitHub runner over the real hostname, which is what lets the pipeline decide
+// whether a digest is serving without holding any cluster credentials. Moving
+// it to the admin listener would mean giving CI a path into the cluster, and a
+// commit id is a much smaller thing to publish than that. Neither field is a
+// credential; if either ever becomes one, this decision changes.
+func (s *server) version(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"revision": buildRevision,
+		"digest":   buildDigest,
+	})
 }
 
 type checkoutRequest struct {
@@ -142,17 +226,95 @@ type checkoutRequest struct {
 	Currency    string `json:"currency"`
 }
 
+const (
+	// Why an upper bound exists at all: an int64 of cents reaches 92
+	// quadrillion, and a value anywhere near that is never an order. It is a
+	// probe, an overflow in a caller, or a currency confusion -- yen has no
+	// minor unit, so a yen amount sent as cents is a hundred times too big. An
+	// explicit ceiling turns all three into a 422 here instead of a number some
+	// downstream ledger has to survive.
+	//
+	// 100,000,000 cents is 1,000,000.00 in a two-decimal currency: far above
+	// any plausible single checkout and far below anything that can overflow a
+	// sum of them. A real service would read this from the merchant's
+	// configured limits; there is no merchant directory here, so it is one
+	// constant, and the number is stated rather than implied.
+	amountCentsMin int64 = 1
+	amountCentsMax int64 = 100_000_000
+
+	// A merchant id is compared, logged and echoed back. Bounding it bounds all
+	// three; an unbounded free-text field in a money path is a 64 KiB log line
+	// waiting to be written.
+	merchantIDMaxLen = 64
+)
+
 // The one business endpoint, enough to carry the SLOs in dashboards.md: it
 // validates, it can fail, and it has latency.
 func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
+	// Tenant binding, and the trust assumption it rests on, stated plainly
+	// because the check is worth exactly what the assumption is worth.
+	//
+	// r.Host is whatever reached this process. Cloudflare and the ALB pass it
+	// through, and the ALB is internet-facing and reachable directly -- recorded
+	// in gitops/apps/checkout/base/ingress.yaml as the largest gap in this
+	// design -- so an attacker who finds the ALB's hostname chooses this value.
+	// What the binding therefore does is stop one merchant, or a bug in one
+	// merchant's integration, from acting for another through the edge. What it
+	// is not is authentication, and calling it that would be the dangerous
+	// part: until the origin only accepts traffic from the edge and the edge
+	// normalises Host, this is defence in depth and nothing more.
+	//
+	// The extension point, named so it is not mistaken for something that
+	// exists: real authentication belongs immediately below this block, as a
+	// check of a per-merchant credential presented by the caller -- an mTLS
+	// client certificate, or a signed token whose subject is the merchant --
+	// resolved to a merchant id that then takes precedence over the host. It is
+	// not implemented because there is nowhere in this repository to keep or
+	// rotate such a credential, and inventing one would imply infrastructure
+	// the assessment does not build.
+	host := normaliseHost(r.Host)
+	boundMerchant, served := s.tenants.resolve(host)
+	if !served {
+		// A host this service was never configured to serve. 403 rather than
+		// 404: the request reached the right service and was refused, and a 404
+		// would read as "the route is gone" to whoever is debugging the edge.
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "this host is not served by this service"})
+		return
+	}
+
 	var req checkoutRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed request body"})
 		return
 	}
 
-	if req.MerchantID == "" || req.AmountCents <= 0 || len(req.Currency) != 3 {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "merchant_id, amount_cents and a 3-letter currency are required"})
+	switch {
+	case !validMerchantID(req.MerchantID):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": fmt.Sprintf("merchant_id must be 1 to %d characters of [A-Za-z0-9._-]", merchantIDMaxLen)})
+		return
+	case req.AmountCents < amountCentsMin || req.AmountCents > amountCentsMax:
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": fmt.Sprintf("amount_cents must be an integer between %d and %d", amountCentsMin, amountCentsMax)})
+		return
+	case !validCurrency(req.Currency):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "currency must be three uppercase letters, as in EUR"})
+		return
+	}
+
+	// An empty boundMerchant means the host serves every merchant -- the public
+	// API name and the Cloudflare for SaaS fallback origin both do -- so it
+	// carries no tenant identity and there is nothing to compare against. That
+	// is the gap the extension point above describes, not an oversight.
+	if boundMerchant != "" && req.MerchantID != boundMerchant {
+		// Both values are shape-checked above and the handler writes JSON, so
+		// neither can forge a log line. Logged at warn because a request
+		// carrying another merchant's id is either a broken integration or an
+		// attempt, and both are worth seeing without turning on debug logging.
+		s.log.Warn("checkout rejected: merchant_id does not match the host",
+			"host", host,
+			"host_merchant", boundMerchant,
+			"claimed_merchant", req.MerchantID,
+		)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "merchant_id does not match the host this request arrived on"})
 		return
 	}
 
@@ -168,6 +330,141 @@ func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// A shape check, not a lookup: this service has no merchant directory, and
+// pretending otherwise in a function name is how a reviewer ends up believing
+// the id was verified.
+func validMerchantID(id string) bool {
+	if id == "" || len(id) > merchantIDMaxLen {
+		return false
+	}
+	for _, c := range []byte(id) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Three uppercase ASCII letters, which is the shape of an ISO 4217 code and
+// deliberately not described as a check that the code exists -- that needs a
+// table, and the merchant's configured currencies, neither of which is here.
+//
+// The check this replaces was len(currency) != 3, which counts bytes: a single
+// three-byte rune such as the euro sign passed it, and so did "e1!".
+func validCurrency(currency string) bool {
+	if len(currency) != 3 {
+		return false
+	}
+	for _, c := range []byte(currency) {
+		if c < 'A' || c > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Tenancy
+//
+// Which merchant a request host is allowed to act for. Two environment
+// variables rather than one, because the two cases are genuinely different and
+// collapsing them would hide the second:
+//
+//	TENANT_HOSTS   comma-separated host=merchant_id pairs. A merchant's own
+//	               custom hostname -- tf/modules/edge issues a certificate per
+//	               merchant domain -- identifies exactly one merchant, so a
+//	               checkout arriving on it can be bound to that merchant.
+//
+//	SHARED_HOSTS   comma-separated hosts that serve every merchant: the public
+//	               API name and the Cloudflare for SaaS fallback origin. These
+//	               carry no tenant identity, so no binding can be derived from
+//	               them. They are listed anyway, because listing them is what
+//	               makes every *other* host a refusal.
+//
+// With neither set the binding is disabled entirely. That is the state the unit
+// tests and the DAST job run in -- neither has an edge in front of it -- and
+// main() warns about it at startup so the configured case is the only quiet one.
+// ---------------------------------------------------------------------------
+
+type tenancy struct {
+	byHost map[string]string
+	shared map[string]struct{}
+}
+
+func newTenancy(log *slog.Logger) *tenancy {
+	t := &tenancy{byHost: map[string]string{}, shared: map[string]struct{}{}}
+
+	for _, entry := range splitList(os.Getenv("TENANT_HOSTS")) {
+		rawHost, rawMerchant, ok := strings.Cut(entry, "=")
+		host, merchant := normaliseHost(rawHost), strings.TrimSpace(rawMerchant)
+		if !ok || host == "" || !validMerchantID(merchant) {
+			// Dropped, not fatal, and not silent. Dropping one entry makes one
+			// merchant's host unserved, which is a 403 for that merchant;
+			// refusing to start would take checkout down for every merchant
+			// because of a typo in one row. The warn line is what turns the
+			// first into something somebody notices.
+			log.Warn("ignoring malformed TENANT_HOSTS entry", "entry", entry)
+			continue
+		}
+		t.byHost[host] = merchant
+	}
+
+	for _, entry := range splitList(os.Getenv("SHARED_HOSTS")) {
+		if host := normaliseHost(entry); host != "" {
+			t.shared[host] = struct{}{}
+		}
+	}
+
+	return t
+}
+
+func (t *tenancy) configured() bool {
+	return len(t.byHost) > 0 || len(t.shared) > 0
+}
+
+// resolve answers two questions about a host: which merchant it binds a request
+// to ("" for a host that serves all of them), and whether this service was
+// configured to serve the host at all.
+func (t *tenancy) resolve(host string) (merchant string, served bool) {
+	if !t.configured() {
+		return "", true
+	}
+	if merchant, ok := t.byHost[host]; ok {
+		return merchant, true
+	}
+	if _, ok := t.shared[host]; ok {
+		return "", true
+	}
+	return "", false
+}
+
+// The Host header as a comparable name: lower case, no port, no trailing dot.
+//
+// Each of the three is a bypass if it is left out. "API.Zenith-AI.example",
+// "api.zenith-ai.example:443" and "api.zenith-ai.example." are one name to DNS
+// and to a browser, and all three would miss an exact-match lookup while
+// reaching exactly the same Ingress rule.
+func normaliseHost(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
+		h = hostOnly
+	}
+	return strings.TrimSuffix(h, ".")
+}
+
+func splitList(value string) []string {
+	var out []string
+	for _, field := range strings.Split(value, ",") {
+		if field = strings.TrimSpace(field); field != "" {
+			out = append(out, field)
+		}
+	}
+	return out
+}
+
 // ---------------------------------------------------------------------------
 // Metrics
 //
@@ -178,11 +475,19 @@ func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 type metrics struct {
-	mu      sync.Mutex
+	// Both are written once, in newMetrics, and never again, so the render path
+	// reads them without taking the lock. The digest is passed in rather than
+	// read from the package variable so that a test can run with a digest set:
+	// buildDigest is resolved at process start, which is why no unit test could
+	// ever see this label, and why a broken label could sit behind a green test
+	// suite.
+	digest  string
 	buckets []float64
-	counts  map[labels]uint64
-	hist    map[string][]uint64
-	sum     map[string]float64
+
+	mu     sync.Mutex
+	counts map[labels]uint64
+	hist   map[string][]uint64
+	sum    map[string]float64
 }
 
 type labels struct {
@@ -190,8 +495,18 @@ type labels struct {
 	status string
 }
 
-func newMetrics() *metrics {
+// A copy of every series as of one instant, so the render can happen with no
+// lock held.
+type snapshot struct {
+	counts map[labels]uint64
+	hist   map[string][]uint64
+	sum    map[string]float64
+}
+
+func newMetrics(digest string) *metrics {
 	return &metrics{
+		digest: digest,
+
 		// Chosen around the 300 ms P95 objective, so the bucket boundary the
 		// SLO is measured at actually exists. A histogram whose buckets
 		// straddle the objective cannot answer the question it was added for.
@@ -219,19 +534,68 @@ func (m *metrics) observe(route, status string, seconds float64) {
 	m.sum[route] += seconds
 }
 
-func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
+// snapshot copies the series under the lock. serve then renders without it.
+//
+// That split is the whole point: the render writes to a socket the client
+// controls, and a client that reads one byte at a time would otherwise hold the
+// mutex that every request handler takes in observe() -- turning a slow reader
+// of /metrics into added latency on checkout. At six routes the body fits in
+// the socket buffer and the write never blocks, so today this is insurance; the
+// cliff arrives with route growth, not traffic growth, and it arrives silently.
+func (m *metrics) snapshot() snapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	s := snapshot{
+		counts: make(map[labels]uint64, len(m.counts)),
+		hist:   make(map[string][]uint64, len(m.hist)),
+		sum:    make(map[string]float64, len(m.sum)),
+	}
+
+	maps.Copy(s.counts, m.counts)
+	maps.Copy(s.sum, m.sum)
+	for route, counts := range m.hist {
+		// Cloned, not aliased: the originals start being incremented again the
+		// moment this function returns.
+		s.hist[route] = slices.Clone(counts)
+	}
+
+	return s
+}
+
+func (m *metrics) serve(w http.ResponseWriter, _ *http.Request) {
+	snap := m.snapshot()
+	digest := digestLabel(m.digest)
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 
 	fmt.Fprint(w, "# HELP http_requests_total Requests by route and status class.\n# TYPE http_requests_total counter\n")
-	for l, v := range m.counts {
-		fmt.Fprintf(w, "http_requests_total{route=%q,status=%q}%s %d\n", l.route, l.status, buildLabel(), v)
+	for _, l := range sortedLabels(snap.counts) {
+		// The digest fragment goes *inside* the braces, which is what the
+		// %s between %q and the closing brace is doing. It used to be emitted
+		// after the brace: the line read
+		// http_requests_total{route="...",status="2xx"},digest="sha256:..." 1
+		// which no Prometheus parser accepts, so in every environment where
+		// IMAGE_DIGEST is set -- that is, every cluster -- this counter did not
+		// exist. Nothing noticed, because the digest is unset in the unit tests
+		// and the DAST job only greps for the metric name.
+		fmt.Fprintf(w, "http_requests_total{route=%q,status=%q%s} %d\n", l.route, l.status, digest, snap.counts[l])
 	}
 
+	// No digest label on the histogram, deliberately.
+	//
+	// The canary analysis is revision-scoped by rollouts_pod_template_hash,
+	// which the VMServiceScrape copies off the pod
+	// (gitops/apps/checkout/base/scrape.yaml) -- not by this label. The latency
+	// query aggregates `sum by (le)`, which would sum a digest label away
+	// again. The counter carries it only because one recording rule,
+	// checkout:error_ratio5m_by_digest, and the alert built on it group by
+	// digest to name the image to roll back to. Adding it here would multiply
+	// eleven series per route by a label that changes on every deploy, for no
+	// query that reads it.
 	fmt.Fprint(w, "# HELP http_request_duration_seconds Request duration by route.\n# TYPE http_request_duration_seconds histogram\n")
-	for route, counts := range m.hist {
+	for _, route := range slices.Sorted(maps.Keys(snap.hist)) {
+		counts := snap.hist[route]
 		var cumulative uint64
 		for i, b := range m.buckets {
 			cumulative += counts[i]
@@ -239,19 +603,45 @@ func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		cumulative += counts[len(counts)-1]
 		fmt.Fprintf(w, "http_request_duration_seconds_bucket{route=%q,le=\"+Inf\"} %d\n", route, cumulative)
-		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q} %g\n", route, m.sum[route])
+		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q} %g\n", route, snap.sum[route])
 		fmt.Fprintf(w, "http_request_duration_seconds_count{route=%q} %d\n", route, cumulative)
 	}
+}
+
+// Sorted, so two consecutive scrapes differ only where the numbers differ and a
+// failing test prints the same order every run. Map order would make both
+// unreadable, and it costs nothing at a cardinality bounded by the route table.
+func sortedLabels(counts map[labels]uint64) []labels {
+	out := make([]labels, 0, len(counts))
+	for l := range counts {
+		out = append(out, l)
+	}
+	slices.SortFunc(out, func(a, b labels) int {
+		if c := strings.Compare(a.route, b.route); c != 0 {
+			return c
+		}
+		return strings.Compare(a.status, b.status)
+	})
+	return out
 }
 
 // The build digest travels on the request counter as a label so an error rate
 // can be attributed to a specific image during a canary -- which is what makes
 // an automated rollback decision defensible rather than a guess.
-func buildLabel() string {
-	if buildDigest == "" {
+//
+// What this returns is a label *fragment*: a leading comma, no braces, to be
+// substituted inside a label set that already has at least one label. That
+// leading comma is the contract, and misplacing the fragment is not a
+// formatting slip -- outside the closing brace it produces a line every parser
+// rejects, and a rejected line is a series that silently does not exist.
+//
+// The empty string for an empty digest is the local-build case: no label at
+// all, rather than digest="", which would be a distinct and meaningless series.
+func digestLabel(digest string) string {
+	if digest == "" {
 		return ""
 	}
-	return fmt.Sprintf(",digest=%q", buildDigest)
+	return fmt.Sprintf(",digest=%q", digest)
 }
 
 func (s *server) instrument(next http.Handler) http.Handler {
