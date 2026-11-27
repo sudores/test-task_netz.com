@@ -1,0 +1,99 @@
+# ---------------------------------------------------------------------------
+# Accepted Trivy findings.
+#
+# Every line here is a HIGH or CRITICAL that `trivy fs .` and `trivy config tf`
+# raise and that this repository has decided not to fix. The format is the one
+# `.trivy.yaml` and SECURITY.md describe: the AVD id, a one-line reason, and an
+# expiry date, per finding, in a diff, where CODEOWNERS sees it -- as opposed to
+# a config switch that hides a whole category and reports success.
+#
+# Two properties of this file are worth knowing before adding to it, because
+# both are easy to assume wrongly.
+#
+#   1. There is no path scope. The plain `.trivyignore` format is one id per
+#      line and nothing else, so each entry below suppresses that check
+#      *everywhere in the repository*, not only at the location named in its
+#      comment. Today each of the three is realised in exactly one resource, so
+#      the blast radius is one resource each -- but a second unencrypted SNS
+#      topic or a second SSE-S3 bucket added later would inherit the
+#      suppression silently and nothing would say so. That is the cost of this
+#      format and it is accepted here only because the expiry brings each
+#      entry back for review.
+#
+#   2. The expiry dates are a review convention, not a mechanism. Trivy 0.70.0
+#      -- the version `.github/workflows/validate.yml` installs, and the
+#      version these entries were verified against -- parses this file as bare
+#      ids and ignores everything after a `#`. So nothing fails when a date
+#      below passes; somebody has to read it. Trivy *can* enforce expiry, but
+#      only from a `.trivyignore.yaml` named by an explicit `ignorefile:`,
+#      which is a `.trivy.yaml` change and is proposed separately rather than
+#      assumed here.
+#
+# Verified against aquasec/trivy:0.70.0 at
+# sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e,
+# the same Trivy version the pipeline installs.
+# ---------------------------------------------------------------------------
+
+# CRITICAL -- "Security group rule allows unrestricted egress to any IP
+# address", at node_groups.tf:218 of terraform-aws-eks pinned to
+# 25c846a384bc66d16cc801d2f851431deb38de5d, reached via tf/modules/cluster and
+# tf/main.tf. This is the module's own `egress_all` recommended rule
+# (0.0.0.0/0, all protocols); our wrapper passes no node security group inputs
+# at all, so the rule is upstream's default rather than something this
+# repository configures. The only input that removes it,
+# `node_security_group_enable_recommended_rules = false`, removes the whole
+# recommended set -- the cluster-to-node webhook ingress rules included -- so
+# flipping it to clear this finding would break admission webhooks rather than
+# narrow egress.
+#
+# What is *not* claimed: that unrestricted node egress is harmless. It is the
+# path a compromised pod would use to reach anything on the internet, and
+# narrowing it is real work that is worth doing -- VPC endpoints for ECR, S3,
+# STS and the EKS API, plus `node_security_group_additional_rules` scoped to
+# them. That is a change in tf/modules/cluster, not here, and it is not a
+# change to make blind: getting the endpoint set wrong strands the nodes.
+#
+# Accepted because the finding is in third-party Terraform pinned by commit,
+# and because the gate exists to make such findings visible rather than to
+# make them block work that has not been designed yet.
+# Expires 2027-03-31 -- revisit at the next terraform-aws-eks bump, which is
+# when the module's own rule set is being read anyway.
+AVD-AWS-0104
+
+# HIGH -- "Topic does not have encryption enabled", at
+# tf/modules/detection/main.tf:463 (aws_sns_topic.global_alerts), the us-east-1
+# topic that EventBridge publishes global-service security events to.
+#
+# The code states the decision in full at that resource. In short: KMS keys are
+# regional, so encrypting this topic means a second customer-managed key in
+# us-east-1, and `alias/aws/sns` is not a substitute because its key policy
+# cannot be edited to let EventBridge publish -- the topic would report as
+# encrypted and receive nothing, which is worse than this finding. The contents
+# protected would be the name of an IAM API call and the account it was made
+# in.
+#
+# The cost accepted is that those event bodies sit unencrypted at rest in SNS
+# until delivery. The dollar-a-month the comment names is not the real reason
+# to decline; the second region's key policy is. Expires 2027-05-31, by which
+# point either a us-east-1 key exists for other reasons and this is free, or
+# the decision is reaffirmed by somebody who read it.
+AVD-AWS-0095
+
+# HIGH -- "Bucket does not encrypt data with a customer managed key", at
+# tf/modules/guardrails/main.tf:235 (the logs bucket's SSE configuration,
+# AES256 / SSE-S3).
+#
+# Trivy's own text for this check says SSE-KMS is not supported for S3 server
+# access logging destination buckets and to use SSE-S3 in that case, which is
+# exactly what this bucket is and exactly what it does. The resource does
+# configure server-side encryption (AES256), and this is the only encryption
+# finding Trivy raises against this bucket, so what is accepted is the absence
+# of a customer-managed key rather than the absence of encryption.
+#
+# Cost accepted: no key rotation policy, no key-level access policy and no
+# CloudTrail record of key use for this bucket's objects. For log delivery
+# written by an AWS service principal, that buys little that the bucket policy
+# and the public-access block do not already cover. Expires 2027-05-31; if S3
+# log delivery gains SSE-KMS support before then, this becomes a fix rather
+# than an acceptance.
+AVD-AWS-0132
