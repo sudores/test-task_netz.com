@@ -787,7 +787,23 @@ jobs:
             || { echo "::error::malformed JSON is not rejected with 400"; exit 1; }
           [ "$(code -X POST --data '{"merchant_id":"m","amount_cents":-1,"currency":"EUR"}' http://127.0.0.1:8080/api/checkout)" = "422" ] \
             || { echo "::error::a negative amount is not rejected with 422"; exit 1; }
-          [ "$(code -X POST --data "$(head -c 200000 /dev/zero | tr '\0' 'a')" http://127.0.0.1:8080/api/checkout)" = "400" ] \
+          # The oversized body goes to curl from a *file*, not from an
+          # argument. As an argument it never reached the service at all:
+          # execve caps a single argument at MAX_ARG_STRLEN (128 KiB on
+          # Linux), the body has to exceed the handler's 64 KiB
+          # http.MaxBytesReader to be oversized at all, and 200000 bytes sits
+          # between the two. So the step died with
+          #
+          #   /usr/bin/curl: Argument list too long
+          #
+          # and then reported "an oversized body is not rejected" -- a failing
+          # assertion about the service, produced by a test that never made a
+          # request. A check that can fail for a reason unrelated to what it
+          # claims to measure is the thing this file exists to catch, so the
+          # payload now has no size ceiling at all.
+          body="${RUNNER_TEMP}/oversized-body.bin"
+          head -c 200000 /dev/zero | tr '\0' 'a' > "${body}"
+          [ "$(code -X POST --data-binary "@${body}" http://127.0.0.1:8080/api/checkout)" = "400" ] \
             || { echo "::error::an oversized body is not rejected"; exit 1; }
 
           # Method routing. Go 1.22+ patterns return 405 rather than 404 for a
