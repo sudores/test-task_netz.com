@@ -1,0 +1,201 @@
+# ---------------------------------------------------------------------------
+# Rollback.
+#
+# One command, from anywhere:
+#
+#   gh workflow run rollback.yml -f environment=prod -f reason="checkout 5xx"
+#
+# or, with the wrapper that fills in the obvious parts and shows you the target
+# before it moves:
+#
+#   scripts/rollback.sh prod "checkout 5xx"
+#
+# What it does: sets the environment's GitOps overlay back to the digest
+# recorded in known-good.json -- the last digest that was deployed *and then
+# passed its health gate* -- as a signed commit. ArgoCD syncs, Argo Rollouts
+# rolls to it, and the cluster converges. That is the whole mechanism.
+#
+# Three decisions in here worth defending:
+#
+# 1. There is no approval gate on this workflow, and no `environment:` on the
+#    job. A gate on the recovery path is a gate on the recovery: the one moment
+#    you cannot afford to wait for a reviewer is the moment production is
+#    broken. What makes that safe is the restriction below -- this workflow can
+#    only select a digest that has already passed a health gate in that
+#    environment, so it cannot be used to ship anything, only to un-ship.
+#
+# 2. It needs no cloud credentials at all. The image is already in the
+#    registry; rolling back is a change to a file in Git. So the fastest path
+#    out of an incident does not depend on STS, on OIDC, or on the deploy role
+#    existing.
+#
+# 3. It targets the known-good digest rather than reverting the previous commit.
+#    `git revert HEAD` is the obvious implementation and it is wrong after two
+#    bad deploys in a row: it rolls back to the other bad one. known-good.json
+#    is written only by a passing gate, which is exactly the property the
+#    rollback target needs.
+#
+# What it deliberately does NOT do: touch the cluster directly. `kubectl argo
+# rollouts undo` and `argocd app rollback` both work for about fifteen seconds
+# and are then reverted by ArgoCD, because selfHeal is on and Git still says
+# otherwise. On this platform, Git is the only rollback that sticks -- which is
+# the point of GitOps and the thing people are most often surprised by.
+# ---------------------------------------------------------------------------
+
+name: rollback
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      reason:
+        type: string
+        required: true
+      digest:
+        description: Override the target. Must be a digest that previously passed a health gate in this environment.
+        type: string
+        required: false
+        default: ""
+
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to roll back
+        type: choice
+        options: [staging, prod]
+        required: true
+      reason:
+        description: Why (goes in the commit message and the postmortem)
+        type: string
+        required: true
+      digest:
+        description: Optional target digest. Defaults to the recorded known-good. Must have passed a gate here before.
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  # One rollback per environment at a time, and never cancelled: two concurrent
+  # rollbacks racing on the same file is how an environment ends up on a digest
+  # nobody chose.
+  group: rollback-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  revert:
+    name: roll ${{ inputs.environment }} back
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the digest allow-list below is built from every
+          # version of known-good.json this environment has ever had.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: resolve the rollback target
+        id: target
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          REQUESTED: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+
+          path="gitops/apps/checkout/overlays/${ENVIRONMENT}/known-good.json"
+
+          if [ ! -f "${path}" ]; then
+            echo "::error::${path} does not exist, so no digest has ever passed a health gate in ${ENVIRONMENT}."
+            echo "There is nothing to roll back to. This is the first deploy; fix forward."
+            exit 1
+          fi
+
+          recorded="$(jq -r '.digest' "${path}")"
+          repository="$(jq -r '.repository' "${path}")"
+
+          if [ -z "${REQUESTED}" ]; then
+            target="${recorded}"
+          else
+            # An override is allowed -- going back two versions is a real need --
+            # but only to a digest that has previously been recorded as
+            # known-good *in this environment*. Without this check, "rollback"
+            # would be an unapproved deploy of arbitrary bytes, which is a
+            # gaping hole underneath an approval gate.
+            allowed=false
+            for commit in $(git log --format=%H -- "${path}"); do
+              if [ "$(git show "${commit}:${path}" | jq -r '.digest')" = "${REQUESTED}" ]; then
+                allowed=true
+                break
+              fi
+            done
+
+            if [ "${allowed}" != true ]; then
+              echo "::error::${REQUESTED} has never passed a health gate in ${ENVIRONMENT}."
+              echo "Rollback can only return to a digest this environment has already run successfully."
+              echo "To deploy something new, go through ci.yml and its approval gate."
+              exit 1
+            fi
+
+            target="${REQUESTED}"
+          fi
+
+          echo "digest=${target}" >> "$GITHUB_OUTPUT"
+          echo "repository=${repository}" >> "$GITHUB_OUTPUT"
+          echo "rolling ${ENVIRONMENT} back to ${target}"
+
+      - name: point the overlay at it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          REPOSITORY: ${{ steps.target.outputs.repository }}
+          DIGEST: ${{ steps.target.outputs.digest }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+
+          message="$(printf '%s\n\n%s\n%s\n%s\n' \
+            "revert(${ENVIRONMENT}): back to ${DIGEST}" \
+            "Reason: ${REASON}" \
+            "Triggered by: ${GITHUB_TRIGGERING_ACTOR:-${GITHUB_ACTOR}} (${GITHUB_EVENT_NAME})" \
+            "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}")"
+
+          scripts/gitops-set-image.sh "${ENVIRONMENT}" "${REPOSITORY}" "${DIGEST}" "${message}"
+
+      # A rollback nobody verified is a hope. Short window, because the target
+      # is a digest this environment has already run -- if it does not come back
+      # within a couple of minutes the problem was never the image, and the
+      # on-call runbook's next step is the one that matters (ON-CALL.md).
+      - name: confirm it recovered
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          DIGEST: ${{ steps.target.outputs.digest }}
+        run: |
+          set -euo pipefail
+          fqdn="$(scripts/app-fqdn.sh "${ENVIRONMENT}")"
+          scripts/healthgate.sh "${fqdn}" "${DIGEST}" 120 2
+
+      - name: summary
+        if: always()
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          DIGEST: ${{ steps.target.outputs.digest }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          {
+            echo "## Rollback: ${ENVIRONMENT}"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| target digest | \`${DIGEST}\` |"
+            echo "| reason | ${REASON} |"
+            echo "| verified | ${{ job.status }} |"
+            echo
+            echo "Next: open an incident note from the template in ON-CALL.md."
+          } >> "$GITHUB_STEP_SUMMARY"
