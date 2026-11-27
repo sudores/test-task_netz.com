@@ -83,7 +83,19 @@ variable "pinned_workflow_sha" {
     merged first and then applied to IAM, and the role that applies IAM is
     itself pinned, so the pipeline cannot update its own pin. Enabling it
     requires the two-phase rotation in SECURITY.md and a break-glass path.
-    Until then, the ref + environment + repo conditions are the boundary.
+
+    It also does not fix the hazard it looks like it fixes. A SHA pin on a file
+    that does not exist cannot be written, because there is no commit to name --
+    so the pre-authorised-slot problem is not solved by defaulting this to some
+    value; it is solved by refusing to trust a path that is not in the tree,
+    which is what the preconditions in main.tf do. What a SHA pin buys is
+    protection against a *merged* change to an existing trusted workflow, and
+    the price is that every such change needs a break-glass apply. That is the
+    right trade once the platform has an on-call rotation to do the rotation;
+    it is the wrong one while a single pipeline is the only way to apply.
+
+    Until then the boundary is: repository + environment + exact workflow path +
+    GitHub-hosted runner, with the file's existence asserted at plan time.
   EOT
   type        = string
   default     = null
@@ -92,6 +104,36 @@ variable "pinned_workflow_sha" {
     condition     = var.pinned_workflow_sha == null || can(regex("^[0-9a-f]{40}$", coalesce(var.pinned_workflow_sha, "")))
     error_message = "pinned_workflow_sha must be a full 40-character commit SHA, or null."
   }
+}
+
+variable "require_github_hosted_runner" {
+  description = <<-EOT
+    Require the runner_environment claim to be github-hosted, so a self-hosted
+    runner cannot mint these roles' credentials.
+
+    Default true because this platform runs no self-hosted runners: the claim
+    costs nothing to pin and closes a path that leaves no trace in Git -- the
+    token is readable on the runner's own filesystem, so whoever can register a
+    runner for this repository gets the role without changing any code. Set it
+    false only together with a written reason for why a self-hosted runner is
+    allowed to hold production credentials.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "repository_root" {
+  description = <<-EOT
+    Directory to resolve trusted workflow paths against when asserting, at plan
+    time, that every file a trust policy names is actually in this commit.
+
+    Defaults to the parent of the root module, which is the repository root for
+    every way this stack is applied (CI uses `terraform -chdir=tf`). It exists
+    as an input only so the assertion can be pointed at the right tree rather
+    than deleted when a layout changes.
+  EOT
+  type        = string
+  default     = null
 }
 
 variable "registry_arn" {

@@ -13,11 +13,21 @@
 #                       (the file that defines the job, which for a reusable
 #                       workflow is the reusable one -- not the entrypoint)
 #   job_workflow_sha  = <commit>                          (optional, see below)
+#   runner_environment= github-hosted                     (see below)
 #
 # The sub pin on `environment:` is the load-bearing one for approvals: a job
 # that does not declare `environment: prod` gets a token whose sub does not
 # match, so bypassing the approval gate does not produce usable credentials --
 # the gate is enforced by IAM, not only by GitHub's UI.
+#
+# What that pin does *not* buy, stated plainly because it is easy to overstate:
+# the sub claim proves the job declared the environment, not that the
+# environment has any protection rules on it. Required reviewers, a wait timer
+# and a branch restriction are repository settings in GitHub, invisible from
+# here and unassertable by Terraform. If nobody configures them, `environment:
+# prod` is a label and the approval gate does not exist. The IAM pin is what
+# makes the label impossible to skip; a human still has to make the label mean
+# something, and SECURITY.md is where that is written down.
 # ---------------------------------------------------------------------------
 
 locals {
@@ -26,6 +36,21 @@ locals {
   workflow_refs = {
     for role, paths in var.workflows :
     role => [for path in paths : "${var.repository}/${path}@refs/heads/${var.default_branch}"]
+  }
+
+  # Where to look for the workflow files the trust policies name. path.root is
+  # the root module's directory (tf/), and the workflows are a sibling of it, so
+  # the default holds for every way this repository is actually applied --
+  # including CI's `terraform -chdir=tf`. Overridable because a precondition
+  # that cannot be pointed at the right tree is a precondition somebody deletes.
+  repo_root = coalesce(var.repository_root, "${path.root}/..")
+
+  # Trusted refs whose workflow file is not in this commit. A non-empty list is
+  # a plan error -- see the preconditions on the roles below.
+  missing_workflow_files = {
+    for role, paths in var.workflows :
+    role => [for path in paths : path if !fileexists("${local.repo_root}/${path}")]
+    if length([for path in paths : path if !fileexists("${local.repo_root}/${path}")]) > 0
   }
 
   tags = merge(var.tags, { Component = "cicd-identity" })
@@ -37,8 +62,8 @@ locals {
 # literals rather than fetched with data.tls_certificate on purpose: fetching
 # means the trust anchor is whatever the network returned during the last plan.
 resource "aws_iam_openid_connect_provider" "github" {
-  url             = "https://${local.oidc_host}"
-  client_id_list  = ["sts.amazonaws.com"]
+  url            = "https://${local.oidc_host}"
+  client_id_list = ["sts.amazonaws.com"]
   thumbprint_list = [
     "6938fd4d98bab03faadb97b34396831e3780aea1",
     "1c58a3a8518e8759bf075b76b750d4f2df264fee",
@@ -103,6 +128,22 @@ data "aws_iam_policy_document" "trust" {
         values   = [var.pinned_workflow_sha]
       }
     }
+
+    # GitHub-hosted runners only. A self-hosted runner is a machine somebody
+    # owns: it sees the OIDC token in its own filesystem and environment, and
+    # whoever can register a runner for a repository can therefore mint this
+    # role's credentials without touching the repository's code at all. This
+    # platform runs nothing self-hosted, so the claim costs nothing to pin and
+    # removes a path that leaves no trace in Git.
+    dynamic "condition" {
+      for_each = var.require_github_hosted_runner ? [1] : []
+
+      content {
+        test     = "StringEquals"
+        variable = "${local.oidc_host}:runner_environment"
+        values   = ["github-hosted"]
+      }
+    }
   }
 }
 
@@ -110,12 +151,43 @@ data "aws_iam_policy_document" "trust" {
 # Terraform exec role
 # ---------------------------------------------------------------------------
 
+# Ordering hazard, and the reason for the precondition below.
+#
+# A trust policy names a workflow file by path. IAM has no idea whether that
+# path exists: a ref naming a file that is not in the repository is a role that
+# is live, assumable, and waiting for whoever creates that path first. It is
+# pre-authorisation, and it is worse than a missing role, because nothing fails
+# while the slot sits open -- the role simply has no legitimate user, so nobody
+# notices it has an illegitimate one. Reviewing the workflow that lands in the
+# slot is the only remaining control, and a reviewer looking at a new workflow
+# file has no reason to know that an IAM role already trusts it.
+#
+# Terraform can check what IAM cannot, because the workflow files and this
+# configuration are in the same commit: fileexists() over every trusted path,
+# as a precondition, so a trust for a file that is not here is a plan error
+# rather than an open slot. It is not a security control against an attacker --
+# anyone who can change this file can change the precondition -- it is a
+# control against the sequencing accident, which is how the slot got opened.
+#
+# The remaining exposure is the window itself: between an apply that trusts
+# `.github/workflows/terraform.yml` and the commit that creates it, this role
+# is claimable by any file at that path. The precondition closes the window by
+# refusing to apply in the first place. What it cannot do is un-trust a path
+# that a previous apply already wrote into IAM, which is why the deny boundary
+# below assumes the role may be held by somebody who should not have it.
 resource "aws_iam_role" "terraform_exec" {
   name                 = "${var.name}-terraform-exec"
   description          = "Applies the platform stack from ${join(", ", var.workflows["terraform"])}"
   assume_role_policy   = data.aws_iam_policy_document.trust["terraform"].json
   max_session_duration = 3600
   tags                 = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = !contains(keys(local.missing_workflow_files), "terraform")
+      error_message = "The terraform role trusts workflow files that are not in this commit: ${join(", ", lookup(local.missing_workflow_files, "terraform", []))}. A trusted ref naming a file that does not exist is a pre-authorised slot -- create the workflow, or stop trusting it."
+    }
+  }
 }
 
 # PowerUserAccess plus the deny boundary below, rather than a hand-written
@@ -317,6 +389,13 @@ resource "aws_iam_role" "deploy" {
   assume_role_policy   = data.aws_iam_policy_document.trust["deploy"].json
   max_session_duration = 3600
   tags                 = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = !contains(keys(local.missing_workflow_files), "deploy")
+      error_message = "The deploy role trusts workflow files that are not in this commit: ${join(", ", lookup(local.missing_workflow_files, "deploy", []))}. See the ordering hazard above aws_iam_role.terraform_exec."
+    }
+  }
 }
 
 data "aws_iam_policy_document" "deploy" {
