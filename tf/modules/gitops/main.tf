@@ -1,0 +1,210 @@
+# ---------------------------------------------------------------------------
+# The only two Helm releases Terraform owns, anywhere in this platform.
+#
+#   1. argo-cd itself, because something has to install the thing that installs
+#      everything else.
+#   2. the platform chart, once.
+#
+# Everything else in the cluster is an ArgoCD Application. The reason is not
+# taste: a helm_release in Terraform puts cluster state into Terraform state,
+# which means cluster drift becomes a terraform plan diff, upgrades become
+# applies that need AWS credentials, and a failed release leaves state and
+# cluster disagreeing. GitOps already solves all three, so Terraform's job
+# stops at the point where ArgoCD can take over.
+# ---------------------------------------------------------------------------
+
+locals {
+  repo_url = "https://github.com/${var.repository}.git"
+
+  # EKS writes taint effects as NO_SCHEDULE; Kubernetes writes the same thing as
+  # NoSchedule. Translated here, next to the only tolerations in this module.
+  taint_effects = {
+    NO_SCHEDULE        = "NoSchedule"
+    NO_EXECUTE         = "NoExecute"
+    PREFER_NO_SCHEDULE = "PreferNoSchedule"
+  }
+
+  node_selector = { (var.platform_taint.key) = var.platform_taint.value }
+
+  tolerations = [{
+    key      = var.platform_taint.key
+    operator = "Equal"
+    value    = var.platform_taint.value
+    effect   = local.taint_effects[var.platform_taint.effect]
+  }]
+
+  # Server-level RBAC. Deny by default, three named roles, and group bindings
+  # from the IdP. Written out explicitly rather than left to the chart's
+  # defaults, because the chart's default is a readonly role for everyone
+  # authenticated and that is not a decision to inherit by accident.
+  rbac_policy_csv = <<-CSV
+    p, role:platform-admin, applications, *, platform/*, allow
+    p, role:platform-admin, repositories, *, *, allow
+    p, role:platform-admin, clusters, get, *, allow
+    p, role:platform-admin, projects, get, *, allow
+    p, role:platform-admin, accounts, get, *, allow
+
+    p, role:release-manager, applications, get, platform/*, allow
+    p, role:release-manager, applications, sync, platform/*, allow
+    p, role:release-manager, applications, action/*, platform/*, allow
+    p, role:release-manager, logs, get, platform/*, allow
+
+    p, role:developer, applications, get, platform/*, allow
+    p, role:developer, logs, get, platform/*, allow
+
+    g, ${var.rbac_groups.platform_admins}, role:platform-admin
+    g, ${var.rbac_groups.release_managers}, role:release-manager
+    g, ${var.rbac_groups.developers}, role:developer
+  CSV
+
+  argocd_values = {
+    global = {
+      nodeSelector = local.node_selector
+      tolerations  = local.tolerations
+    }
+
+    configs = {
+      params = {
+        # Server-side diffs, so ArgoCD's idea of drift matches what the API
+        # server would actually do with the manifest.
+        "controller.diff.server.side" = "true"
+      }
+
+      cm = {
+        # The web terminal is a shell into any pod, authorised by ArgoCD's own
+        # RBAC rather than by Kubernetes. On a cluster that processes payments
+        # that is a second, weaker authorisation path into every workload.
+        "exec.enabled" = "false"
+
+        "admin.enabled" = tostring(var.enable_local_admin)
+
+        # Annotation tracking, not labels: labels are truncated at 63
+        # characters, which silently breaks tracking for long app names.
+        "application.resourceTrackingMethod" = "annotation"
+
+        "timeout.reconciliation" = "180s"
+      }
+
+      rbac = {
+        # Empty default = deny. An authenticated user with no group mapping can
+        # see nothing.
+        "policy.default" = ""
+        "policy.csv"     = local.rbac_policy_csv
+        "scopes"         = "[groups]"
+      }
+
+      # The signature key database. AppProject.signatureKeys is checked against
+      # these; a project that requires signatures and has no keys here cannot
+      # sync at all, which is a safe failure but a confusing one, so it is
+      # called out in the variable's description.
+      gpg = {
+        keys = var.gpg_public_keys
+      }
+    }
+
+    controller = {
+      replicas = var.high_availability ? 2 : 1
+    }
+
+    repoServer = {
+      replicas = var.high_availability ? 2 : 1
+    }
+
+    applicationSet = {
+      replicas = var.high_availability ? 2 : 1
+    }
+
+    server = {
+      replicas = var.high_availability ? 2 : 1
+
+      # Not internet-facing. There is no ingress for ArgoCD: the delivery path
+      # does not need the UI, and an internet-reachable control plane for
+      # deployments is a target with nothing to gain from being reachable.
+      service = {
+        type = "ClusterIP"
+      }
+    }
+
+    # Redis is the one stateful component. HA means three nodes and
+    # anti-affinity, which is why high_availability is tied to the platform
+    # pool's size rather than being on by default.
+    redis-ha = {
+      enabled = var.high_availability
+    }
+
+    redis = {
+      enabled = !var.high_availability
+    }
+
+    # SSO is the intended login path; the connector belongs to whichever IdP
+    # the company runs, so dex is off rather than half-configured.
+    dex = {
+      enabled = false
+    }
+
+    notifications = {
+      enabled = false
+    }
+  }
+}
+
+resource "helm_release" "argocd" {
+  name       = "argo-cd"
+  repository = "https://argoproj.github.io/argo-helm"
+  chart      = "argo-cd"
+  version    = var.argocd_chart_version
+
+  namespace        = var.namespace
+  create_namespace = true
+
+  # Fail loudly and roll back rather than leaving a half-installed control
+  # plane that the next apply has to reconcile around.
+  atomic          = true
+  cleanup_on_fail = true
+  wait            = true
+  timeout         = 900
+
+  values = [yamlencode(local.argocd_values)]
+}
+
+# ---------------------------------------------------------------------------
+# The platform chart, installed exactly once
+# ---------------------------------------------------------------------------
+
+resource "helm_release" "platform" {
+  name      = "platform"
+  chart     = "${path.module}/${var.chart_path}"
+  namespace = var.namespace
+
+  atomic          = true
+  cleanup_on_fail = true
+  wait            = true
+  timeout         = 600
+
+  values = [yamlencode({
+    # Account-specific values are merged in rather than listed one by one: see
+    # var.global_values for why they cannot simply live in the committed
+    # values.yaml.
+    global = merge(var.global_values, {
+      environment    = var.env
+      repoURL        = local.repo_url
+      targetRevision = var.target_revision
+    })
+  })]
+
+  depends_on = [helm_release.argocd]
+
+  lifecycle {
+    # The handover.
+    #
+    # This chart contains an Application pointing at itself in Git, so from the
+    # first reconcile onwards ArgoCD owns it. Terraform must therefore stop
+    # caring what it looks like: without this, every apply would reassert the
+    # values it installed, ArgoCD would reassert the values in Git, and the
+    # platform's configuration would depend on which ran most recently.
+    #
+    # The deliberate consequence: changing anything in charts/platform is a
+    # pull request, not a terraform apply. Terraform never installs this twice.
+    ignore_changes = all
+  }
+}
