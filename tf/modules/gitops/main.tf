@@ -156,11 +156,29 @@ locals {
   }
 }
 
+# The one artifact in this platform that is not content-addressed.
+#
+# Everything else is pinned to bytes: actions by commit SHA, base images by
+# digest, Terraform modules by ?ref=<sha>, the service image by digest in the
+# GitOps overlay. This chart is pinned by *version*, which trusts the chart
+# repository to keep 10.20.0 immutable -- and it installs the component that
+# can deploy anything to this cluster, so it is the worst place in the
+# repository for that trust to live. It is closed as far as it can be closed
+# without a network: an exact version, a repository that can be swapped for a
+# mirror at the call site, and provenance verification wired and switchable.
+# What remains open, and the three ways to actually close it, are in README.md
+# under "The chart that is not content-addressed".
 resource "helm_release" "argocd" {
   name       = "argo-cd"
-  repository = "https://argoproj.github.io/argo-helm"
+  repository = var.argocd_chart_repository
   chart      = "argo-cd"
   version    = var.argocd_chart_version
+
+  # Helm's own provenance check. Off until a publisher key and a `.prov` file
+  # are both established -- see var.argocd_chart_signature, which refuses the
+  # half-configured form where verification depends on the runner's keyring.
+  verify  = var.argocd_chart_signature.verify
+  keyring = var.argocd_chart_signature.keyring
 
   namespace        = var.namespace
   create_namespace = true

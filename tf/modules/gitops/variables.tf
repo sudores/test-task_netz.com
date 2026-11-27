@@ -15,6 +15,58 @@ variable "argocd_chart_version" {
   }
 }
 
+variable "argocd_chart_repository" {
+  description = <<-EOT
+    Where the argo-cd chart is pulled from.
+
+    An input rather than a literal for one reason: the strongest available fix
+    for this dependency is to mirror the chart into a registry this platform
+    controls and pull it from there, and that should be a change at the call
+    site rather than a change to this module. An `oci://` URL works here as
+    well as an HTTPS chart repository.
+
+    README.md states what the pin does and does not cover; this is the one
+    component in the platform whose artifact is not content-addressed.
+  EOT
+  type        = string
+  default     = "https://argoproj.github.io/argo-helm"
+
+  validation {
+    condition     = can(regex("^(https|oci)://", var.argocd_chart_repository))
+    error_message = "argocd_chart_repository must be an https:// or oci:// URL. Plain http would make the one unverified artifact in this platform also an unauthenticated download."
+  }
+}
+
+variable "argocd_chart_signature" {
+  description = <<-EOT
+    Helm provenance verification for the argo-cd chart.
+
+    `verify` makes Helm check the chart's `.prov` signature against `keyring`
+    before installing, and fail if it is absent or does not match. Both halves
+    are required together, which is why they are one object: `verify` with no
+    keyring verifies against whatever happens to be in the default keyring on
+    the runner, which is a check whose outcome depends on the machine.
+
+    Off by default, and that is a statement about the publisher rather than a
+    preference: provenance only works if the chart repository publishes `.prov`
+    files, which could not be confirmed from this environment, and turning it on
+    against a repository that does not publish them fails every install. Turn it
+    on in the same change that establishes where the publisher's key comes from
+    and how it gets onto the runner -- a keyring the pipeline fetches at run
+    time is not a trust anchor.
+  EOT
+  type = object({
+    verify  = optional(bool, false)
+    keyring = optional(string, null)
+  })
+  default = {}
+
+  validation {
+    condition     = !var.argocd_chart_signature.verify || var.argocd_chart_signature.keyring != null
+    error_message = "verify = true requires a keyring path: verifying against the runner's default keyring makes the result a property of the machine rather than of the chart."
+  }
+}
+
 variable "env" {
   description = "Environment name passed into the platform chart."
   type        = string

@@ -4,6 +4,53 @@ The two Helm releases Terraform owns — `argo-cd`, and the platform chart once 
 and nothing else. Why only two, and why the handover is one-way, is
 [0007](../../../docs/decisions/0007-two-helm-releases-then-gitops.md).
 
+## The chart that is not content-addressed
+
+Every other third-party dependency in this repository is pinned to bytes:
+actions by commit SHA, base images by digest, public Terraform modules by
+`?ref=<sha>`, the service image by digest in the GitOps overlay
+(`docs/supply-chain-pins.md`). The `argo-cd` chart is pinned by **version**,
+pulled over HTTPS from the publisher's chart repository. That is the weakest pin
+in the platform attached to the component with the most authority — ArgoCD can
+deploy anything to this cluster — so it is worth being exact about what the pin
+covers.
+
+What the current state actually guarantees: the chart repository served
+`index.yaml` over TLS, and the entry for `10.20.0` resolved to a tarball whose
+URL that index chose. If the publisher's bucket is compromised, or a published
+version is replaced in place, the pin does not notice. Helm does not verify a
+chart's contents against anything unless provenance is configured, and the
+`hashicorp/helm` 2.x provider has no digest attribute to pin a chart tarball
+with, so there is no "chart by digest" to write here — it is not a value that
+was left out.
+
+What is in place: an exact `x.y.z` version with a validation that refuses a
+range, a repository that is an input so a mirror can be substituted without
+touching this module, `verify`/`keyring` wired through
+`argocd_chart_signature`, and a refusal to accept `verify = true` without a
+keyring — because verifying against whatever keyring the runner happens to have
+makes the result a property of the machine.
+
+Three ways to close it properly, in increasing order of what they cost:
+
+1. **Mirror into this platform's own OCI registry and pin the digest there.**
+   `helm pull` once, `helm push` to ECR, then install from
+   `oci://<account>.dkr.ecr.<region>.amazonaws.com/...`. The artifact becomes
+   content-addressed, it is in an account this platform controls, and the same
+   Ratify/cosign machinery that covers service images can cover it. This is the
+   recommendation; it needs a network fetch, which is why it is not done here.
+2. **Vendor the chart into this repository** the way `charts/platform` is
+   vendored, so the chart is pinned by the repository's own commit and reviewed
+   as a diff. Honest and simple; it also makes every upgrade a large diff and
+   makes this repository the chart's maintainer.
+3. **Helm provenance.** Set `argocd_chart_signature` once the publisher's
+   `.prov` files and signing key are established. Cheapest if it is available —
+   and whether this publisher publishes `.prov` files at all was **not verified
+   from this environment**, which is exactly why the flag defaults to off rather
+   than to a check that fails every install.
+
+Until one of those happens, this is a disclosed gap, not a closed one.
+
 ## Commit-signature verification: the two halves and their order
 
 The boundary has two halves, with different owners, and that is the whole
