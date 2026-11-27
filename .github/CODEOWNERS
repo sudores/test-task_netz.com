@@ -1,0 +1,76 @@
+# Who has to approve what.
+#
+# CODEOWNERS is only as strong as the ruleset that requires it: on its own it
+# requests a review, it does not demand one. The `pull_request` rule in
+# .github/rulesets/main.json sets require_code_owner_review, which is what turns
+# every line below into a merge requirement.
+#
+# Last match wins, so this file reads general to specific. The order is load
+# bearing -- moving a line up can silently remove an owner.
+#
+# PLACEHOLDER teams. These are the shape the ownership should take, not real
+# handles: `zenith-ai` is a placeholder organisation and the teams do not exist.
+# A CODEOWNERS entry naming a team that does not exist is silently ignored by
+# GitHub, which is the failure mode to watch for when these are replaced.
+
+# Default: the platform team owns everything not claimed below.
+*                                   @zenith-ai/platform
+
+# The service. Owned by the people who write it, reviewed like application code.
+/app/                               @zenith-ai/checkout
+
+# Infrastructure.
+/tf/                                @zenith-ai/platform
+
+# The pieces of Terraform that are security boundaries rather than
+# infrastructure. A change here changes who can do what, so it needs a second
+# pair of eyes from outside the team that benefits from the change:
+#
+#   cicd-identity  the OIDC trust policies and the deny boundary -- the only
+#                  thing standing between a workflow file and production
+#   guardrails     the budget, the deploy pause switch and the environment
+#                  tripwire
+#   s3_state       state protection: Object Lock, the KMS key, the bucket policy
+/tf/modules/cicd-identity/          @zenith-ai/platform-admins @zenith-ai/security
+/tf/modules/guardrails/             @zenith-ai/platform-admins @zenith-ai/security
+/tf/s3_state/                       @zenith-ai/platform-admins @zenith-ai/security
+
+# GitOps. The chart decides what runs in the cluster and with which RBAC.
+/charts/                            @zenith-ai/platform
+/gitops/                            @zenith-ai/platform
+
+# Admission control. A weakened constraint is indistinguishable from no
+# constraint, and the person weakening it is usually the person it is blocking.
+/policy/                            @zenith-ai/security @zenith-ai/platform-admins
+
+# The pipeline itself.
+#
+# This is the most security-sensitive directory in the repository and the least
+# obviously so. A workflow file can mint cloud credentials, write to main and
+# publish a signed artifact; a one-line change to `permissions:` or to a
+# `uses:` pin is a privilege escalation that reads like housekeeping.
+/.github/                           @zenith-ai/platform-admins @zenith-ai/security
+/.github/workflows/                 @zenith-ai/platform-admins @zenith-ai/security
+/.github/actions/                   @zenith-ai/platform-admins @zenith-ai/security
+
+# And the three files that decide what the pipeline is allowed to be. Called out
+# separately from the directory above so that a future narrowing of
+# /.github/ ownership cannot quietly drop them.
+/.github/CODEOWNERS                 @zenith-ai/platform-admins @zenith-ai/security
+/.github/rulesets/                  @zenith-ai/platform-admins @zenith-ai/security
+/.github/allowed-signers            @zenith-ai/platform-admins @zenith-ai/security
+
+# Scripts run inside jobs that hold credentials, so they are workflow code with
+# a different extension.
+/scripts/                           @zenith-ai/platform-admins @zenith-ai/security
+
+# Scanner configuration. Every line of it can weaken a gate, which is why it is
+# in the repository at all rather than in CLI flags.
+/.trivy.yaml                        @zenith-ai/security
+/.zap/                              @zenith-ai/security
+/app/.golangci.yml                  @zenith-ai/security @zenith-ai/checkout
+
+# Documents people act on during an incident.
+/SECURITY.md                        @zenith-ai/security
+/ON-CALL.md                         @zenith-ai/platform
+/docs/decisions/                    @zenith-ai/platform-admins
