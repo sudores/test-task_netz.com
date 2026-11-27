@@ -39,6 +39,50 @@ runs:
   using: composite
 
   steps:
+    # Preflight, for the same reason as in terraform-session and with the same
+    # failure behind it: `role-arn` and `region` come from `vars.*` on a GitHub
+    # Environment, an unset `vars.X` expands to the empty string, and the
+    # runner does not enforce `required: true` on a composite action's inputs.
+    # The empty value therefore reaches configure-aws-credentials, which fails
+    # with "Input required and not supplied: aws-region" -- a message that
+    # names a third-party input instead of the Environment variable that is
+    # actually missing.
+    #
+    # Fails rather than skips. This action is the first thing every publishing
+    # and retagging job does, so skipping it would turn a deploy that never
+    # happened into a green check.
+    - name: the GitHub Environment has to carry the role and the region
+      shell: bash
+      env:
+        ROLE_ARN: ${{ inputs.role-arn }}
+        REGION: ${{ inputs.region }}
+      run: |
+        set -euo pipefail
+
+        missing=()
+        if [ -z "${ROLE_ARN}" ]; then
+          missing+=("AWS_DEPLOY_ROLE_ARN  the deploy role in this environment's account, arn:aws:iam::<account>:role/... (tf/modules/cicd-identity)")
+        fi
+        if [ -z "${REGION}" ]; then
+          missing+=("AWS_REGION           the region the ECR registry lives in, e.g. eu-central-1")
+        fi
+
+        if [ "${#missing[@]}" -ne 0 ]; then
+          echo "::error::the GitHub Environment for this job does not set ${#missing[@]} variable(s) it cannot run without."
+          echo
+          echo "Set these as *variables* (not secrets) on the staging and prod Environments:"
+          echo "  Settings -> Environments -> <environment> -> Environment variables"
+          echo
+          for entry in "${missing[@]}"; do
+            echo "  ${entry}"
+          done
+          echo
+          echo "Repository-level variables are not a substitute: the ARN carries an account id and the"
+          echo "Environment is what carries prod's approval gate (README.md, 'GitHub Environment"
+          echo "variables')."
+          exit 1
+        fi
+
     # No access keys anywhere. The token is minted per job by GitHub, exchanged
     # for a session AWS scopes to one role, and expires with the job -- which is
     # also the fix for the first root cause in docs/part3-pipeline-debug.md,
