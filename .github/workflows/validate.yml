@@ -214,6 +214,39 @@ jobs:
 
           exit "${failed}"
 
+      # Two flags that must never appear in anything this repository executes.
+      #
+      # With one root module and a backend file per environment, -migrate-state
+      # and -force-copy do not resolve a backend mismatch: they copy one
+      # environment's state onto the other environment's key, which is the
+      # single most destructive thing this layout makes possible
+      # (tf/envs/README.md). -reconfigure is always the correct flag here,
+      # because switching environments is never a state migration.
+      #
+      # Scoped to the directories that run commands. docs/ and tf/envs/README.md
+      # discuss both flags in prose, which is the point of them.
+      #
+      # Two details that keep the check from failing on itself, both of which
+      # the pin audit above had to learn too:
+      #
+      #   * the brackets. Without them this grep matches its own source line
+      #     and every run fails. A bracketed single character is the same
+      #     pattern to the regex engine and a different string on disk.
+      #   * comment lines are dropped. Several files here explain *why* these
+      #     flags are forbidden, and a check that forbids explaining itself is
+      #     a check people route around. Only lines that run are in scope.
+      - name: no state-migration flags
+        run: |
+          set -euo pipefail
+          found="$(grep -rnE -- '[-]migrate-state|[-]force-copy' .github/ scripts/ \
+            | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+          if [ -n "${found}" ]; then
+            echo "::error::a state-migration flag appears in something this repository executes:"
+            echo "${found}"
+            exit 1
+          fi
+          echo "no state-migration flags outside comments in .github/ or scripts/"
+
       # Every script in here runs with a cloud session or a write token. The
       # shell's failure modes are quiet by default, and shellcheck is the only
       # thing that makes them loud.
@@ -237,9 +270,11 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.11.4
-          # The plan output is posted by terraform.yml, which is the only
-          # workflow that may hold credentials. This job does not need the
-          # wrapper and should not have it.
+          # The wrapper captures stdout into step outputs so a later step can
+          # post it. Nothing here wants that: this job holds no credentials and
+          # posts nothing, and terraform.yml -- the only workflow that does hold
+          # credentials -- turns it off for the stronger reason that a plan must
+          # not reach anywhere it could be read back.
           terraform_wrapper: false
 
       - name: fmt

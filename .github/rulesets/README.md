@@ -75,6 +75,13 @@ GitHub does not warn, and the pull request goes green because the required conte
 reports. Both ends carry a comment saying so. If a check ever appears to have stopped running, this
 is the first thing to look at.
 
+`terraform.yml` contributes no required check, and the reason is in its own header: the plan needs
+credentials, credentials need the GitHub Environment, and production's environment carries required
+reviewers — so a required `plan prod` context cannot report until a human approves the run. A gate
+that waits on an approval it does not request is a stalled merge, not a gate. `/tf/` is owned in
+CODEOWNERS instead. The one-line change that makes it a real gate is a read-only plan role per
+account whose environment carries no reviewers, and then adding `plan staging` and `plan prod` here.
+
 `main-push-policy.yml` contributes no required check either, for a reason worth stating because the
 mistake is tempting: it runs on `push` to main only, so it would never report on a pull request — and
 a required context that cannot report does not gate anything, it blocks every merge forever. Its

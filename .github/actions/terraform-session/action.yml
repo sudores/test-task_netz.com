@@ -1,0 +1,184 @@
+# ---------------------------------------------------------------------------
+# A Terraform session for one environment: the toolchain, the credentials, the
+# proof that the two agree, and an initialised backend.
+#
+# It is a composite action rather than a reusable workflow, and that is a
+# security decision rather than a style one. The `job_workflow_ref` OIDC claim
+# names the file that *defines* the job, and the terraform-exec role's trust
+# policy pins it to `.github/workflows/terraform.yml`
+# (tf/modules/cicd-identity). A job defined in a reusable workflow presents
+# that workflow's path instead and would need its own trust entry -- so moving
+# these steps into one would quietly require an IAM change in another
+# directory. A composite action runs *inside* the calling job and leaves the
+# claim alone, which is exactly what is wanted: shared steps, one trusted file.
+#
+# The assertion in the middle is the point of the whole thing. In this design
+# the environment is not passed to Terraform: it is derived from the
+# authenticated account (tf/main.tf), and the backend file is chosen by the
+# caller. Those are two independent channels, and nothing in Terraform itself
+# can notice that they disagree -- backend configuration accepts no
+# interpolation and is invisible to the configuration. Cross-wire them and the
+# best case is an AccessDenied at init; the worst case, if a role were ever
+# granted cross-account state access, is planning one environment against the
+# other's state. So the agreement is checked here, in CI, before anything is
+# read, against three sources that would have to be wrong in the same way:
+#
+#   the credentials      what `aws sts get-caller-identity` actually resolved to
+#   the backend file     the account id embedded in the state bucket's name
+#   the root module      tf/main.tf's accounts map, which is what Terraform
+#                        will use to decide which environment this run is
+# ---------------------------------------------------------------------------
+
+name: Terraform session
+description: Install the pinned Terraform, assume an environment's exec role, prove the account matches the backend file, and initialise the backend.
+
+inputs:
+  environment:
+    description: Environment this run is for. Must match the account the credentials resolve to.
+    required: true
+  backend-config:
+    description: Backend configuration file, relative to tf/ (e.g. envs/main/main.hcl).
+    required: true
+  role-arn:
+    description: Terraform exec role to assume through GitHub OIDC. Per-environment, from a GitHub Environment variable.
+    required: true
+  region:
+    description: AWS region for the session. The state bucket's region.
+    required: true
+
+runs:
+  using: composite
+
+  steps:
+    # The version comes from .terraform-version rather than a literal here, so
+    # that tfenv, this action and anyone reading the repository agree. A minor
+    # difference changes plan output, and in 1.11 it also changed what the S3
+    # backend accepts.
+    - name: read the pinned Terraform version
+      id: version
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(tr -d ' \n' < .terraform-version)"
+        case "${version}" in
+          [0-9]*.[0-9]*.[0-9]*) ;;
+          *) echo "::error::.terraform-version does not hold an exact x.y.z version: '${version}'"; exit 1 ;;
+        esac
+        echo "terraform=${version}" >> "$GITHUB_OUTPUT"
+
+    - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ steps.version.outputs.terraform }}
+        # The wrapper captures stdout and stderr into step outputs so later
+        # steps can post them. This job's plan output must not end up anywhere
+        # it could be read back, so the wrapper is off: what it exists to
+        # enable is the thing that must not happen here.
+        terraform_wrapper: false
+
+    # No access keys. A web-identity session, scoped to one role, expiring with
+    # the job -- and the role's trust policy pins the repository, this workflow
+    # file and the GitHub Environment, so the token is useless anywhere else.
+    - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ inputs.region }}
+        role-duration-seconds: 3600
+        role-session-name: gha-terraform-${{ github.run_id }}-${{ github.run_attempt }}
+
+    - name: the account, the backend file and the root module must agree
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        BACKEND_CONFIG: ${{ inputs.backend-config }}
+      run: |
+        set -euo pipefail
+
+        backend_file="tf/${BACKEND_CONFIG}"
+        if [ ! -f "${backend_file}" ]; then
+          echo "::error::${backend_file} does not exist."
+          exit 1
+        fi
+
+        # The account this environment is supposed to be, according to the map
+        # Terraform itself will use. Exactly one line may match: a duplicated
+        # or missing entry is a configuration error and not something to
+        # resolve by taking the first hit.
+        expected="$(sed -n -E "s/^[[:space:]]*\"([0-9]{12})\"[[:space:]]*=[[:space:]]*\"${ENVIRONMENT}\".*$/\1/p" tf/main.tf)"
+        if [ "$(printf '%s' "${expected}" | grep -c '^[0-9]\{12\}$' || true)" -ne 1 ]; then
+          echo "::error::tf/main.tf's accounts map does not have exactly one account for '${ENVIRONMENT}'."
+          echo "That map is the environment channel; an ambiguous one means the run cannot know what it is."
+          exit 1
+        fi
+
+        # The account the state bucket lives in, read out of its name. The name
+        # embeds the account id, which is what makes it globally unique and
+        # what makes this check possible without another variable to keep in
+        # sync (tf/envs/README.md).
+        bucket="$(sed -n -E 's/^[[:space:]]*bucket[[:space:]]*=[[:space:]]*"([^"]+)".*$/\1/p' "${backend_file}")"
+        backend_account="$(printf '%s' "${bucket}" | grep -oE '[0-9]{12}' || true)"
+        if [ "$(printf '%s' "${backend_account}" | grep -c '^[0-9]\{12\}$' || true)" -ne 1 ]; then
+          echo "::error::could not read a single 12-digit account id out of the bucket name in ${backend_file}."
+          exit 1
+        fi
+
+        if [ "${backend_account}" != "${expected}" ]; then
+          echo "::error::${backend_file} points at state in account ${backend_account}, but tf/main.tf says ${ENVIRONMENT} is ${expected}."
+          echo "One of the two is wrong. Nothing has been read yet; fix the mapping rather than the symptom."
+          exit 1
+        fi
+
+        # And what the credentials actually are. Masked for the same reason as
+        # in the ECR session: not a secret in AWS' view, and no reason to put
+        # it in a log. The expected value is printed instead, because it is
+        # already committed in the backend file this message names.
+        actual="$(aws sts get-caller-identity --query Account --output text)"
+        echo "::add-mask::${actual}"
+
+        if [ "${actual}" != "${expected}" ]; then
+          echo "::error::the credentials for ${ENVIRONMENT} resolved to a different account than ${expected} (${backend_file})."
+          echo "The resolved id is masked in this log on purpose; the GitHub Environment's AWS_TF_ROLE_ARN is where to look."
+          echo "Refusing to continue: in this design the account *is* the environment, so a mismatch means"
+          echo "this run would plan one environment against the other's state."
+          exit 1
+        fi
+
+        echo "${ENVIRONMENT}: credentials, ${backend_file} and tf/main.tf all name the same account"
+
+    # -lockfile=readonly is in the brief for this pipeline and it is the right
+    # flag: it refuses to silently re-resolve a provider to a different build
+    # than the one that was reviewed. It also requires the lock file to exist,
+    # and it does not yet (docs/supply-chain-pins.md). Checked explicitly so
+    # the failure says what is missing and how to produce it, rather than
+    # arriving as an "inconsistent dependency lock file" error that reads like
+    # corruption.
+    - name: the provider lock file has to exist
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ ! -f tf/.terraform.lock.hcl ]; then
+          echo "::error::tf/.terraform.lock.hcl is not committed, and -lockfile=readonly cannot run without it."
+          echo "Produce it once, review it, commit it:"
+          echo "  terraform -chdir=tf init -backend=false"
+          echo "  terraform -chdir=tf providers lock -platform=linux_amd64 -platform=darwin_arm64"
+          echo "The multi-platform form matters: a lock file generated on one platform fails on CI's."
+          echo "Until then this workflow fails closed -- applying providers whose hashes nobody pinned is"
+          echo "the gap docs/supply-chain-pins.md calls the one pin that cannot be written by hand."
+          exit 1
+        fi
+
+    # -reconfigure, never -migrate-state and never -force-copy. With one root
+    # and a backend file per environment, switching environments is not a state
+    # migration: those flags would copy one environment's state onto the
+    # other's key. -reconfigure discards the local backend cache and starts
+    # clean, which is always what is wanted here (tf/envs/README.md).
+    - name: init
+      shell: bash
+      env:
+        BACKEND_CONFIG: ${{ inputs.backend-config }}
+      run: |
+        set -euo pipefail
+        terraform -chdir=tf init \
+          -reconfigure \
+          -input=false \
+          -lockfile=readonly \
+          -backend-config="${BACKEND_CONFIG}"
