@@ -298,12 +298,33 @@ jobs:
             echo "::endgroup::"
           done
 
+      # The Python checks' one dependency, pinned by version and by hash.
+      #
+      # A virtualenv rather than `pip install` into the system interpreter:
+      # Ubuntu 24.04 marks its Python externally managed (PEP 668), so a plain
+      # install either fails or needs --break-system-packages, and neither is
+      # something to put in a security gate. The venv is in RUNNER_TEMP and
+      # dies with the job.
+      - name: pinned python dependencies
+        id: python
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/venv"
+          "${RUNNER_TEMP}/venv/bin/pip" install \
+            --quiet --disable-pip-version-check \
+            --require-hashes -r scripts/requirements.txt
+          echo "python=${RUNNER_TEMP}/venv/bin/python" >> "$GITHUB_OUTPUT"
+
       # Duplicate YAML keys are silently last-one-wins, so a discarded
       # scheduling or admission-control block looks exactly like a correct file.
       # This caught a real one while the chart was being written, which is why
       # it blocks rather than warns. See the script's docstring.
       - name: yaml
-        run: python3 scripts/check-yaml.py
+        env:
+          PYTHON: ${{ steps.python.outputs.python }}
+        run: |
+          set -euo pipefail
+          "${PYTHON}" scripts/check-yaml.py
 
       # The lock file is the only pin that cannot be written by hand, and it is
       # not committed yet. Reported as a notice rather than a failure, because
@@ -317,6 +338,17 @@ jobs:
           else
             echo "::notice::tf/.terraform.lock.hcl is not committed; providers are pinned by version only (docs/supply-chain-pins.md)"
           fi
+
+      # Helm, pinned. It is not a convenience here: it renders the manifests
+      # the policy gate below judges, so its version is part of the artifact
+      # under test, and "whichever Helm the image shipped this week" makes the
+      # gate's subject move without a commit. Terraform and the Go toolchain
+      # are pinned for the same reason; shellcheck and python3 are left to the
+      # image, because their drift is lint noise rather than a change in what
+      # is being gated.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
 
       # Renders the chart with its own values and checks the result is valid
       # YAML that Kubernetes would accept. `helm lint` catches the chart's own
@@ -412,9 +444,22 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Two listeners, because the service has two: 8080 is the one the
+          # Ingress publishes, and 9090 carries /metrics on its own listener so
+          # that the metrics endpoint is not reachable from the internet. Both
+          # are published here precisely so this job can prove the split rather
+          # than assume it.
+          #
+          # SHARED_HOSTS names the hostnames this instance answers on. Without
+          # it the host-to-merchant binding would be bypassed for every probe
+          # below, and a DAST job that bypasses the thing it is meant to
+          # exercise tests a configuration that is never deployed. 172.17.0.1 is
+          # in the list because that is the address ZAP reaches the service on.
           docker run --detach --name checkout \
             --publish 8080:8080 \
+            --publish 9090:9090 \
             --env "IMAGE_DIGEST=sha256:$(printf 'dast' | sha256sum | cut -d' ' -f1)" \
+            --env "SHARED_HOSTS=127.0.0.1,172.17.0.1" \
             --read-only \
             --cap-drop ALL \
             --security-opt no-new-privileges \
@@ -458,10 +503,36 @@ jobs:
           curl --silent --fail http://127.0.0.1:8080/version | jq -e '.digest and .revision' > /dev/null \
             || { echo "::error::/version does not report a digest and a revision"; exit 1; }
 
+          # /metrics is on its own listener, and 8080 must not serve it. Checked
+          # rather than assumed: the split is what keeps the metrics endpoint
+          # off the internet, and "we moved it" is not the same statement as
+          # "the old path is gone".
+          [ "$(code http://127.0.0.1:8080/metrics)" = "404" ] \
+            || { echo "::error::/metrics is still served on 8080; the listener split is not real"; exit 1; }
+
           # The two series the SLOs are computed from must exist, or the
           # dashboards and the burn-rate alerts are measuring nothing.
-          metrics="$(curl --silent --fail http://127.0.0.1:8080/metrics)"
-          grep -q 'http_requests_total' <<< "${metrics}" || { echo "::error::no http_requests_total series"; exit 1; }
+          #
+          # The grammar, not a substring. A `grep http_requests_total` passes on
+          # a line that is not valid Prometheus exposition at all -- which is
+          # exactly what shipped: the digest label was emitted *outside* the
+          # closing brace (`...status="2xx"},digest="sha256:..."`), so every
+          # scrape of that series was dropped by the parser while this check
+          # went green. Anchored at both ends, with the digest required inside
+          # the braces and a value after the space.
+          metrics="$(curl --silent --fail http://127.0.0.1:9090/metrics)"
+          grep -qE '^http_requests_total\{[^}]*digest="sha256:[0-9a-f]{64}"\} [0-9]+$' <<< "${metrics}" \
+            || { echo "::error::no valid digest-labelled http_requests_total series"; exit 1; }
+
+          # And the broken shape must be absent. Written as an `if` rather than
+          # `grep -q ... && { ...; exit 1; }`: with `set -e`, that form leaves
+          # the step's last command status as a *failed* grep on the happy
+          # path, which fails the step for succeeding.
+          if grep -q '},digest=' <<< "${metrics}"; then
+            echo "::error::the digest label is outside the braces; the series is not valid exposition"
+            exit 1
+          fi
+
           grep -q 'http_request_duration_seconds_bucket{route="[^"]*",le="0.3"}' <<< "${metrics}" \
             || { echo "::error::no 0.3s latency bucket; the P95 <= 300ms SLO cannot be measured"; exit 1; }
 
@@ -487,6 +558,15 @@ jobs:
           # it without checking is not.
           [ "$(code http://127.0.0.1:8080/api/checkout)" = "405" ] \
             || { echo "::error::GET on a POST-only route does not return 405"; exit 1; }
+
+          # The host-to-merchant binding, from the outside. A multi-tenant
+          # checkout endpoint that serves any Host header serves every
+          # merchant's traffic as if it were one tenant's, and the only honest
+          # way to test that is to send a Host that is not bound to anything.
+          [ "$(code -X POST --header 'Host: attacker.example' \
+                --data '{"merchant_id":"m","amount_cents":100,"currency":"EUR"}' \
+                http://127.0.0.1:8080/api/checkout)" = "403" ] \
+            || { echo "::error::an unbound Host header is not rejected with 403"; exit 1; }
 
       # The actual dynamic scan: spider, then passive-check everything it found.
       # The target is the docker bridge gateway, not localhost, because ZAP runs

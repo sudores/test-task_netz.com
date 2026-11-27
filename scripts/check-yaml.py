@@ -12,7 +12,19 @@ That failure mode is why this is a blocking check rather than a linting
 nicety: a silently discarded key in an admission-control or scheduling block is
 a security setting that is simply not there.
 
-Standard library only, so it runs anywhere without installing a linter.
+One dependency, pinned: PyYAML. There is no YAML parser in the Python standard
+library, so the claim this docstring used to make -- "standard library only" --
+was simply false, and a comment that contradicts its code is worse than no
+comment. The version is pinned in scripts/requirements.txt and CI installs it
+into a throwaway virtualenv, because a parser version is an input to a gate
+that decides whether a manifest is acceptable.
+
+Nothing is hand-rolled to avoid that dependency on purpose. A duplicate-key
+detector written by hand would also have to handle anchors and merge keys --
+charts/platform/values.yaml uses anchors -- and getting one of those subtly
+wrong makes this check quietly weaker while reading as if it were stronger.
+Overriding PyYAML's own mapping constructor is the version of this that cannot
+drift from the parser the rest of the toolchain uses.
 
 Usage:
   check-yaml.py [path ...]      default: the whole repository
@@ -26,7 +38,9 @@ import sys
 try:
     import yaml
 except ImportError:  # pragma: no cover
-    sys.exit("PyYAML is required: pip install pyyaml")
+    # Loud and non-zero, which is what keeps this from being a gate that can
+    # disappear: a missing parser fails the build rather than checking nothing.
+    sys.exit("PyYAML is required: pip install --require-hashes -r scripts/requirements.txt")
 
 SKIP_DIRS = {".git", ".terraform", "node_modules"}
 

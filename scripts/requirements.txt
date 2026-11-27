@@ -1,0 +1,35 @@
+# The one Python dependency in this repository: PyYAML, for
+# scripts/check-yaml.py and scripts/check-manifests.py.
+#
+# It is pinned here rather than taken from whatever the runner image happens to
+# ship. The failure that pin prevents is not a compromise, it is noise: the
+# checks fail loudly when PyYAML is missing (`sys.exit(<str>)` prints and exits
+# 1, with no `continue-on-error` and no `|| true` anywhere near it), so the
+# realistic risk is an unrelated runner-image rebuild breaking a pull request
+# that changed nothing. A parser version is also an input to a security gate --
+# these scripts decide whether a manifest is acceptable - so "whichever one was
+# installed" is not a good enough answer.
+#
+# Two hashes, deliberately, and --require-hashes in the workflow:
+#
+#   the cp312 manylinux x86_64 wheel   what the ubuntu-24.04 runner resolves
+#                                      today
+#   the source distribution            the fallback if the image's interpreter
+#                                      ever moves. pip then builds this exact
+#                                      source instead of failing, and it is
+#                                      still the pinned version
+#
+# A hash set is per-file and therefore per-interpreter, which is the honest
+# limitation: if the image moves to a CPython whose wheel is not listed and
+# cannot build the sdist, this fails closed with a pip error naming the file it
+# refused. That is the right direction to fail in, and it is a one-line change
+# to add the next wheel's hash.
+#
+# Resolved read-only from https://pypi.org/pypi/PyYAML/json on 2026-11-27, and
+# reproducible:
+#
+#   curl -s https://pypi.org/pypi/PyYAML/json \
+#     | jq -r '.urls[] | "\(.digests.sha256)  \(.filename)"'
+pyyaml==6.0.4 \
+    --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0 \
+    --hash=sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a
