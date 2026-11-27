@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------------------
+# staging.
+#
+# This file is the only thing in the repository the pipeline writes to.
+# scripts/gitops-set-image.sh rewrites exactly three values in it -- the image's
+# newName and digest, and the IMAGE_DIGEST literal -- as a signed commit through
+# the GitHub API, and ArgoCD does the rest. Everything else here is changed by a
+# human in a reviewed pull request.
+#
+# The two placeholders below are the pre-first-deploy state, and they are
+# deliberately invalid rather than plausible: an all-zero account id and an
+# all-zero digest. An environment that has never been deployed to must fail to
+# pull loudly, not quietly run something.
+# ---------------------------------------------------------------------------
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: checkout
+
+resources:
+  - ../../base
+  - secretstore.yaml
+  - externalsecret.yaml
+
+# Written by the pipeline. The structure matters more than the values: the
+# script addresses .images[0] and .configMapGenerator[0] by index, so reordering
+# or inserting an entry above them would silently redirect the deploy.
+images:
+  - name: checkout
+    newName: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/zenith/checkout # PLACEHOLDER until the first deploy
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# The same digest, handed to the process so /version can report what the
+# manifest claims is running -- which is what the pipeline's health gate checks.
+#
+# It is a generated ConfigMap, not a literal env var, for a second reason: the
+# generated name carries a hash of its contents, so changing the digest changes
+# the pod template even if nothing else in the Rollout moved. Without that, a
+# re-deploy of the same manifest with a different digest would not restart
+# anything.
+configMapGenerator:
+  - name: image-identity
+    literals:
+      - IMAGE_DIGEST=sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# Not disabled: the hash suffix is the mechanism above.
+generatorOptions:
+  disableNameSuffixHash: false
+
+labels:
+  - includeSelectors: false
+    pairs:
+      # Required by the Gatekeeper constraint in policy/, and the label every
+      # dashboard and alert groups by.
+      zenith.ai/environment: staging
+
+patches:
+  # The hostnames this environment serves. The first rule is the public one and
+  # scripts/app-fqdn.sh reads it to know what to probe, so the order is
+  # load-bearing -- noted in both files.
+  - path: ingress.yaml
+
+  # two replicas, so the first canary step is already 50% of traffic -- the finest granularity a replica-weighted canary can give here.
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: Rollout
+      name: checkout
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 2

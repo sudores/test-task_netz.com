@@ -1,0 +1,21 @@
+# What a voluntary disruption is allowed to take.
+#
+# maxUnavailable rather than minAvailable, because it stays correct when the
+# replica count changes: minAvailable: 2 against 2 replicas in staging would
+# block every drain forever, and a PDB that blocks node drains blocks cluster
+# upgrades and Auto Mode's consolidation.
+#
+# This covers voluntary disruption only -- drains, consolidation, node
+# replacement. It does nothing for a node that simply dies, which is what the
+# zone spread in the Rollout is for.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: checkout
+  labels:
+    app.kubernetes.io/name: checkout
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: checkout

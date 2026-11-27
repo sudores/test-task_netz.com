@@ -1,0 +1,44 @@
+# Teach kustomize that a Rollout references ConfigMaps.
+#
+# This file exists because of a bug that a render caught and review would not
+# have. kustomize rewrites references to generated ConfigMaps -- whose names
+# carry a content hash -- using a built-in table of field paths. That table
+# covers Deployment, StatefulSet, Job and the rest of the built-in kinds. It
+# does not cover a Rollout, because kustomize has never heard of one.
+#
+# So the generated ConfigMap came out as `image-identity-5c29g567k4` while the
+# Rollout still said `image-identity`, and the pods would have failed to start
+# with "configmap not found" -- in the cluster, on the first deploy, with no
+# earlier signal.
+#
+# The alternative fix is disableNameSuffixHash: true, which also works and gives
+# up something worth keeping: the hash is what makes the pod template change
+# when the ConfigMap's contents change. Today the digest changes at the same
+# time so it would not matter, but that is a property of the current pipeline
+# rather than of the manifests, and it is the kind of assumption that is
+# expensive to rediscover.
+nameReference:
+  - kind: ConfigMap
+    version: v1
+    fieldSpecs:
+      - kind: Rollout
+        group: argoproj.io
+        path: spec/template/spec/containers/envFrom/configMapRef/name
+      - kind: Rollout
+        group: argoproj.io
+        path: spec/template/spec/containers/env/valueFrom/configMapKeyRef/name
+      - kind: Rollout
+        group: argoproj.io
+        path: spec/template/spec/volumes/configMap/name
+  - kind: Secret
+    version: v1
+    fieldSpecs:
+      - kind: Rollout
+        group: argoproj.io
+        path: spec/template/spec/containers/envFrom/secretRef/name
+      - kind: Rollout
+        group: argoproj.io
+        path: spec/template/spec/containers/env/valueFrom/secretKeyRef/name
+      - kind: Rollout
+        group: argoproj.io
+        path: spec/template/spec/volumes/secret/secretName

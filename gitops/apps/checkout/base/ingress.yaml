@@ -1,0 +1,67 @@
+# HTTPS only, through EKS Auto Mode's built-in load balancer controller.
+#
+# There is no `eks-auto-alb` IngressClass to install and no AWS Load Balancer
+# Controller Helm release anywhere in this repository: Auto Mode operates it
+# (docs/decisions/0002-auto-mode-over-karpenter.md). That is why the brief's
+# "AWS Load Balancer Controller ingress" is satisfied without a controller we
+# own -- stated plainly rather than quietly substituted.
+#
+# The hostnames come from the overlay, because they differ per environment and
+# because scripts/app-fqdn.sh reads the first one to know what to probe. The
+# rules list here is empty for that reason; a strategic-merge patch replaces a
+# list rather than merging into it, so the overlay owns it entirely.
+#
+# Known exposure, written down rather than left for a reviewer to notice: the
+# ALB is internet-facing and reachable directly, so an attacker who learns its
+# hostname can bypass Cloudflare and therefore the WAF. The fix is to accept
+# traffic only from Cloudflare -- an inbound CIDR list from their published
+# ranges, or a Cloudflare Tunnel so the origin has no public listener at all.
+# Neither is built; it is in SECURITY.md as a gap, and it is the single largest
+# one in this design.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: checkout
+  labels:
+    app.kubernetes.io/name: checkout
+  annotations:
+    # HTTPS and nothing else. Not "redirect HTTP to HTTPS" -- there is no port
+    # 80 listener at all, so there is nothing to downgrade, and nothing to
+    # misconfigure later into serving plaintext.
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/scheme: internet-facing
+
+    # TLS 1.3 and 1.2 only. Cloudflare is in front and would not negotiate
+    # anything older, but the origin must not accept what the edge would not
+    # offer: that assumption is exactly what gets broken the day somebody
+    # reaches the origin directly.
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+
+    # No certificate ARN. The controller discovers a matching ACM certificate
+    # from the hosts in the rules below, which keeps the account id out of this
+    # repository -- an ARN contains one. The cost is that a missing or expired
+    # certificate shows up as an ALB with no listener rather than as a clear
+    # error, so it is worth checking first when a new hostname does not answer.
+
+    # Pods directly, not NodePort. One hop fewer, and -- the reason that
+    # matters here -- the target group's health reflects the pod's readiness, so
+    # the drain in the service's SIGTERM handler actually removes the target.
+    alb.ingress.kubernetes.io/target-type: ip
+
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "10"
+    alb.ingress.kubernetes.io/healthy-threshold-count: "2"
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
+
+    # Deregistration must outlast the pod's drain (5s delay plus in-flight
+    # requests). Too short and the ALB stops sending to a pod that is still
+    # happily serving; far too long and a rollout holds dead targets.
+    alb.ingress.kubernetes.io/target-group-attributes: deregistration_delay.timeout_seconds=20
+
+    # One ALB for both hostnames in this environment, rather than one per
+    # Ingress. Also the reason the group name is per environment: two
+    # environments sharing a group would share a load balancer.
+    alb.ingress.kubernetes.io/group.name: checkout
+spec:
+  ingressClassName: eks-auto-alb
+  rules: []

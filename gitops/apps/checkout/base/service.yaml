@@ -1,0 +1,40 @@
+# Two Services, because a canary needs to be addressable separately from the
+# thing it is a canary of.
+#
+# `checkout` is what the Ingress sends traffic to and what Rollouts keeps
+# pointing at the stable ReplicaSet. `checkout-canary` is managed by Rollouts
+# and points at the new one. Neither selector mentions a ReplicaSet: Rollouts
+# injects the pod-template-hash selector itself, which is how it moves traffic
+# without touching the Ingress.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkout
+  labels:
+    app.kubernetes.io/name: checkout
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: checkout
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkout-canary
+  labels:
+    app.kubernetes.io/name: checkout
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: checkout
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

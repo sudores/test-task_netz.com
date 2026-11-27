@@ -1,0 +1,44 @@
+# The checkout service, environment-independent half.
+#
+# The rule that decides what lives here and what lives in an overlay is not
+# "what differs" -- it is **what cannot be written down in a public repository**
+# plus what genuinely differs between environments:
+#
+#   base/      everything identical in both environments
+#   overlays/  the image digest (written by the pipeline), the hostname, the
+#              replica count, and the secret path, which contains the
+#              environment name
+#   the chart  anything containing an AWS account id -- the service account's
+#              IRSA annotation, which arrives from Terraform at install time
+#              (charts/platform/templates/workload-serviceaccount.yaml)
+#
+# That third category is the one people get wrong, and it is why the service
+# account is not here: an ARN embeds the account id, and this repository is
+# meant to be public.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# kustomize does not know a Rollout can reference a ConfigMap. Without this it
+# silently leaves the reference pointing at the unhashed name -- see the file for
+# what that costs.
+configurations:
+  - kustomizeconfig/namereference.yaml
+
+resources:
+  - rollout.yaml
+  - service.yaml
+  - ingress.yaml
+  - analysistemplate.yaml
+  - pdb.yaml
+  - scrape.yaml
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/name: checkout
+      app.kubernetes.io/part-of: zenith-platform
+
+# includeSelectors is false deliberately. Kustomize's default would add these
+# labels to every selector as well, and a Rollout's selector is immutable --
+# so the first time this list changes, every environment needs the Rollout
+# deleted and recreated. Selectors are set explicitly in rollout.yaml instead.

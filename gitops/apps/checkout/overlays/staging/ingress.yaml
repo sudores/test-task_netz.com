@@ -1,0 +1,45 @@
+# Hostnames for staging. A strategic-merge patch replaces the whole rules list
+# rather than merging into it, which is why base/ingress.yaml leaves it empty.
+#
+# Two hosts, and both are needed:
+#
+#   api.staging.zenith-ai.example
+#     the public name, proxied through Cloudflare. This is what
+#     scripts/app-fqdn.sh returns and what the deploy health gate probes --
+#     deliberately through the edge, so the gate exercises the same path a
+#     merchant's browser does.
+#
+#   origin-api.staging.zenith-ai.example
+#     the Cloudflare for SaaS fallback origin (tf/modules/edge). Merchant custom
+#     hostname traffic arrives with this Host header, so without this rule the
+#     ALB would answer merchant requests with a 404 while the public hostname
+#     worked perfectly -- a failure that only appears for merchants.
+#
+# Both are also what the load balancer controller matches ACM certificates
+# against, since no certificate ARN is pinned.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: checkout
+spec:
+  rules:
+    - host: api.staging.zenith-ai.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: checkout
+                port:
+                  name: http
+    - host: origin-api.staging.zenith-ai.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: checkout
+                port:
+                  name: http

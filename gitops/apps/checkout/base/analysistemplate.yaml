@@ -1,0 +1,121 @@
+# The canary's own opinion, and the gate that actually protects production.
+#
+# This is the fast path and the authoritative one. It runs in the cluster, it
+# can see the canary's pods individually, and it aborts a rollout within one
+# measurement interval. The pipeline's health gate
+# (.github/workflows/deploy.yml) is a second, slower, black-box opinion that
+# decides whether *promotion* continues -- it is not what protects the canary,
+# and the two are not redundant.
+#
+# One address below needs checking on the first install: the VictoriaMetrics
+# single-node Service name is derived from the Helm release name, and the
+# release name is the ArgoCD Application name (`observability`). If this address
+# is wrong, every AnalysisRun errors rather than silently passing -- which is
+# the right failure direction, and is why there is no fallback here.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: checkout-canary
+  labels:
+    app.kubernetes.io/name: checkout
+spec:
+  args:
+    - name: namespace
+    # Supplied by Rollouts: the pod-template-hash of the revision under test.
+    # This is what makes the queries below revision-scoped.
+    - name: pod-template-hash
+      valueFrom:
+        podTemplateHashValue: Latest
+
+  metrics:
+    # ----------------------------------------------------------------------
+    # Availability.
+    # ----------------------------------------------------------------------
+    - name: error-ratio
+      # Five measurements, thirty seconds apart: long enough to see a pattern,
+      # short enough to abort inside the first weight step.
+      interval: 30s
+      count: 5
+
+      # One bad measurement aborts. There is no "two out of three" here on
+      # purpose -- at 2% errors the thing to do is stop, and a consecutive-
+      # failure threshold just means the second thirty seconds of errors is
+      # served to real merchants to confirm the first.
+      failureLimit: 0
+
+      # A measurement that cannot be taken is not a pass. Without this, a
+      # VictoriaMetrics outage would make every canary sail through.
+      failureCondition: "isNaN(result[0]) || result[0] > 0.02"
+      successCondition: "!isNaN(result[0]) && result[0] <= 0.02"
+
+      provider:
+        prometheus:
+          address: http://vmsingle-observability.observability.svc.cluster.local:8429
+          query: |
+            sum(rate(http_requests_total{
+              namespace="{{args.namespace}}",
+              rollouts_pod_template_hash="{{args.pod-template-hash}}",
+              status="5xx"
+            }[1m]))
+            /
+            clamp_min(sum(rate(http_requests_total{
+              namespace="{{args.namespace}}",
+              rollouts_pod_template_hash="{{args.pod-template-hash}}"
+            }[1m])), 1e-9)
+
+      # 2% is the same threshold as the five-minute alert in
+      # gitops/platform/observability/slo-rules.yaml and the same as the
+      # pipeline's health gate. One number, three places that enforce it: a
+      # deploy that would page somebody cannot be promoted.
+
+    # ----------------------------------------------------------------------
+    # Latency.
+    # ----------------------------------------------------------------------
+    - name: latency-p95
+      interval: 30s
+      count: 5
+      failureLimit: 0
+
+      # 300ms is the objective, so the canary is held to it exactly rather than
+      # to something looser. A revision that meets the SLO only because the
+      # stable version is fast is not meeting the SLO.
+      failureCondition: "isNaN(result[0]) || result[0] > 0.3"
+      successCondition: "!isNaN(result[0]) && result[0] <= 0.3"
+
+      provider:
+        prometheus:
+          address: http://vmsingle-observability.observability.svc.cluster.local:8429
+          query: |
+            histogram_quantile(
+              0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{
+                namespace="{{args.namespace}}",
+                rollouts_pod_template_hash="{{args.pod-template-hash}}",
+                route="POST /api/checkout"
+              }[2m]))
+            )
+
+    # ----------------------------------------------------------------------
+    # Is it serving at all?
+    # ----------------------------------------------------------------------
+    #
+    # The two metrics above are ratios and quantiles. On a canary receiving no
+    # traffic, both are NaN, which the conditions above already treat as a
+    # failure -- but the message would be confusing. This one says what is
+    # actually wrong: nothing is reaching the new pods, which usually means the
+    # canary Service's selector or the scrape config is broken, not the code.
+    - name: receiving-traffic
+      interval: 30s
+      count: 5
+      failureLimit: 1
+
+      successCondition: "result[0] >= 0.1"
+
+      provider:
+        prometheus:
+          address: http://vmsingle-observability.observability.svc.cluster.local:8429
+          query: |
+            sum(rate(http_requests_total{
+              namespace="{{args.namespace}}",
+              rollouts_pod_template_hash="{{args.pod-template-hash}}"
+            }[1m]))

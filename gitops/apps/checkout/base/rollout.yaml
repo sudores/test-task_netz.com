@@ -1,0 +1,198 @@
+# The canary.
+#
+# An Argo Rollout rather than a Deployment, for one reason: a Deployment's
+# rolling update has no opinion about whether the new version works. It replaces
+# pods as fast as they become Ready, and Ready means "the process started". A
+# canary that measures error rate and latency before continuing is the
+# difference between a bad deploy affecting a tenth of requests for ninety
+# seconds and affecting all of them until somebody notices.
+#
+# How the weights actually behave, because this is widely misunderstood: there
+# is no traffic router here, so Rollouts implements a weight by *replica count*.
+# With 3 replicas the finest possible canary is one pod, which is 33% of
+# traffic -- not the 20% the first step asks for. The steps below are therefore
+# honest about what they can deliver, and the comment on each says what it means
+# in pods. In staging, with 2 replicas, the first step is 50%.
+#
+# Using the ALB's own weighted target groups would give real percentages. It is
+# not used here because Rollouts' ALB integration rewrites the Ingress's action
+# annotations, and this cluster's ingress is served by EKS Auto Mode's built-in
+# controller rather than a self-installed AWS Load Balancer Controller -- whether
+# it honours those annotations is not something to find out during a production
+# rollout. Listed as a gap in README.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: checkout
+  labels:
+    app.kubernetes.io/name: checkout
+    app.kubernetes.io/part-of: zenith-platform
+    # Required by the Gatekeeper constraint in policy/, and set per environment
+    # by the overlay.
+    zenith.ai/environment: unset
+spec:
+  # Overlays set this. ArgoCD ignores /spec/replicas (see the ApplicationSet in
+  # charts/platform) because Rollouts owns it during a progression.
+  replicas: 3
+
+  revisionHistoryLimit: 5
+
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: checkout
+
+  strategy:
+    canary:
+      # Two Services: one always points at the stable ReplicaSet, one always
+      # points at the canary. The analysis below queries the canary's pods
+      # specifically, which is the only way to attribute an error rate to the
+      # new version while both are serving.
+      stableService: checkout
+      canaryService: checkout-canary
+
+      # Run the analysis continuously from the first step rather than as a
+      # blocking step between weights. A blocking analysis measures a window
+      # that has already passed; a background one aborts the moment the canary
+      # starts failing, at whatever weight it has reached.
+      analysis:
+        templates:
+          - templateName: checkout-canary
+        startingStep: 1
+        args:
+          - name: namespace
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+
+      steps:
+        # One pod of three (33%), or one of two in staging (50%).
+        - setWeight: 20
+        - pause:
+            duration: 60s
+
+        # Two of three (67%), or still one of two in staging.
+        - setWeight: 50
+        - pause:
+            duration: 60s
+
+        # The totals matter: these two pauses plus pod startup have to finish
+        # inside the window the pipeline's health gate waits for -- 300s in
+        # staging, 600s in production (.github/workflows/deploy.yml). A canary
+        # slower than the gate would fail the gate's third phase while being
+        # perfectly healthy, and the pipeline would roll back a good deploy.
+        - setWeight: 100
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: checkout
+        app.kubernetes.io/part-of: zenith-platform
+    spec:
+      serviceAccountName: checkout
+
+      # 30s, against a 5s drain delay and a 25s shutdown timeout in the service.
+      # If this were the default 30 with a longer drain, the kubelet would
+      # SIGKILL mid-drain and the connections being drained would be the ones
+      # that get cut.
+      terminationGracePeriodSeconds: 30
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+
+      # Spread across zones, and *required* rather than preferred. Preferred
+      # scheduling silently packs every replica into one zone when capacity is
+      # tight, which is precisely the moment the spread was supposed to help.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: checkout
+
+      containers:
+        - name: checkout
+          # Replaced by kustomize from the overlay's images[] entry, always by
+          # digest -- enforced at admission by policy/.
+          image: checkout
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 8080
+
+          envFrom:
+            # The digest the manifest pinned, handed to the process so /version
+            # can report it. kustomize rewrites this name to the generated one
+            # with its content hash, which is also what guarantees a new pod
+            # template when only the digest changed.
+            - configMapRef:
+                name: image-identity
+
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+          # Required by the Gatekeeper constraint, and sized from what the
+          # service actually does: it is a JSON handler with no cache and no
+          # connection pool, so memory is flat and CPU is per-request.
+          #
+          # Requests and limits are equal for memory on purpose -- a Guaranteed
+          # memory allocation means the kubelet will not evict this pod to make
+          # room for something burstable. CPU has headroom instead, because
+          # throttling a checkout handler shows up directly in the P95 the SLO
+          # is measured against.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 128Mi
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+
+          # Three probes, three different jobs. Conflating them is the most
+          # common cause of self-inflicted outages during a rollout.
+          #
+          # startup: gives a slow first start time without making the liveness
+          #   probe lenient forever.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 15
+
+          # liveness: only restarts a process that is genuinely stuck. It must
+          #   never depend on a dependency, or one slow dependency restarts
+          #   every pod at once.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          # readiness: controls traffic, and is the one that flips to 503 the
+          #   instant a SIGTERM arrives so the load balancer drains the pod
+          #   before the listener closes.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2

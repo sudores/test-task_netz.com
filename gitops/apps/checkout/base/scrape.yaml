@@ -1,0 +1,30 @@
+# How the SLIs get collected.
+#
+# podTargetLabels is the load-bearing line. It copies the pod's
+# `rollouts-pod-template-hash` label onto every series scraped from it, which is
+# what lets the canary analysis in analysistemplate.yaml ask "what is the error
+# rate of *this* revision" while two revisions are serving at once. Without it,
+# every query returns the blended rate of old and new, and a canary analysis
+# that measures the blend will approve a broken deploy as long as the stable
+# version is healthy enough to drag the average down.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: checkout
+  labels:
+    app.kubernetes.io/name: checkout
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: checkout
+
+  podTargetLabels:
+    - rollouts-pod-template-hash
+
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      # Shorter than the interval, so a slow scrape is a gap rather than a
+      # backlog.
+      scrapeTimeout: 5s
