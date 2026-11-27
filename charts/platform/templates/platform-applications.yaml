@@ -1,6 +1,13 @@
 # One Application per platform add-on, generated from the `apps` list in
 # values.yaml. The list is the inventory: adding an add-on is a list entry, not
 # a new manifest that may or may not match the others.
+#
+# An entry is either a `path` in this repository or a pinned upstream `chart`.
+# The template handles both rather than forcing everything into one shape,
+# because the two are genuinely different things: a chart has a version and a
+# publisher, and flattening it into a directory of rendered YAML would hide
+# both. Each add-on's values live in the same list entry, so "what runs, at
+# which version, configured how" is one block you can read in one place.
 {{- range .Values.apps }}
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -21,9 +28,30 @@ spec:
   project: {{ $.Values.project.name }}
 
   source:
+    {{- if .chart }}
+    # An upstream chart. targetRevision on a chart source is the chart version,
+    # pinned exactly -- a range would mean the cluster's contents can change
+    # without a commit to this repository.
+    repoURL: {{ .repoURL }}
+    chart: {{ .chart }}
+    targetRevision: {{ .version | quote }}
+    helm:
+      # Values inline from the same list entry, rather than a values file in
+      # this repository per add-on. Eleven one-file directories would be eleven
+      # places to look; this way the add-on, its version and its configuration
+      # are one block in values.yaml.
+      #
+      # Rendered through `tpl`, so an add-on's values can reference the globals
+      # Terraform supplies at install time -- which is how External Secrets gets
+      # the IRSA role ARN onto its service account without an account id being
+      # committed to this repository.
+      values: |
+        {{- tpl (toYaml (.values | default dict)) $ | nindent 8 }}
+    {{- else }}
     repoURL: {{ $.Values.global.repoURL }}
     targetRevision: {{ $.Values.global.targetRevision }}
     path: {{ .path }}
+    {{- end }}
 
   destination:
     server: {{ $.Values.global.destinationServer }}
@@ -31,13 +59,23 @@ spec:
 
   {{- include "platform.syncPolicy" $ | nindent 2 }}
 
-  # CRD-heavy charts (Gatekeeper, Rollouts) can produce diffs on fields the API
-  # server defaults; ignoring them keeps these applications from sitting
-  # permanently OutOfSync for no reason.
+  # CRD-heavy charts (Gatekeeper, Rollouts, the VictoriaMetrics stack) produce
+  # diffs on fields the API server defaults, and the webhook CA bundle is
+  # rotated by the controller that owns it. Ignoring them keeps these
+  # applications from sitting permanently OutOfSync for no reason -- and an
+  # application that is always OutOfSync is an application nobody looks at.
   ignoreDifferences:
     - group: apiextensions.k8s.io
       kind: CustomResourceDefinition
       jsonPointers:
         - /status
         - /spec/conversion/webhook/clientConfig/caBundle
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
 {{- end }}

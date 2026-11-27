@@ -29,6 +29,31 @@ global:
   appFqdn: ""
 
 # ---------------------------------------------------------------------------
+# Where the platform's own components run.
+#
+# The taint below is applied by the managed node group in tf/modules/cluster,
+# and it is declared in `local.platform_pool_taint` in tf/main.tf because it is a
+# contract between two modules. This is a third copy, and the duplication is
+# real: a Helm chart in Git cannot read Terraform locals, and passing it through
+# as an install-time parameter would mean the add-ons' scheduling disappeared
+# from the file that is supposed to describe what runs in the cluster.
+#
+# So it is written here, and both places say so. If they disagree, the symptom is
+# add-on pods stuck Pending with "untolerated taint" -- loud, which is the only
+# acceptable property for a duplicated literal.
+platformPool:
+  # Anchored, and referenced below with *platformNodeSelector. One definition,
+  # several charts -- each of which spells the key slightly differently, which
+  # is exactly why the value itself should not be retyped.
+  nodeSelector: &platformNodeSelector
+    zenith.ai/pool: platform
+  tolerations: &platformTolerations
+    - key: zenith.ai/pool
+      operator: Equal
+      value: platform
+      effect: NoSchedule
+
+# ---------------------------------------------------------------------------
 # Project: the trust boundary. Applications may only come from these repos and
 # may only write to these destinations.
 # ---------------------------------------------------------------------------
@@ -36,8 +61,22 @@ project:
   name: platform
   description: Zenith checkout platform
 
+  # Every repository an Application in this project may pull from. The Git
+  # repository plus the upstream chart repositories the add-ons come from.
+  #
+  # This list is not boilerplate: an Application whose source is not listed here
+  # fails to sync. So adding an add-on means adding its chart repository here,
+  # deliberately -- which is the point. The alternative is `*`, and an AppProject
+  # that accepts any repository accepts any author.
   sourceRepos:
     - https://github.com/zenith-ai/checkout-platform.git
+    - https://open-policy-agent.github.io/gatekeeper/charts
+    - ghcr.io/ratify-project/ratify-chart
+    - https://charts.external-secrets.io
+    - https://argoproj.github.io/argo-helm
+    - https://aquasecurity.github.io/helm-charts
+    - https://victoriametrics.github.io/helm-charts
+    - https://open-telemetry.github.io/opentelemetry-helm-charts
 
   # Deliberately NOT "*": an AppProject that accepts any repo is an AppProject
   # that accepts any author.
@@ -101,56 +140,229 @@ syncPolicy:
       maxDuration: 5m
 
 # ---------------------------------------------------------------------------
-# Platform add-ons, ordered by sync wave.
+# Platform add-ons.
 #
-# The ordering is not cosmetic:
-#   -2  CRDs and namespaces, because everything below references them
-#   -1  admission control (Gatekeeper, Ratify) -- it must be admitting before
-#       the workloads it is supposed to admit arrive
-#    0  secrets and scanning
-#    1  Argo Rollouts, which owns the Rollout CRD the app uses
-#    2  the application itself
-#    3  observability, last: it is the only thing here whose absence is not an
-#       outage, and putting it first would delay everything that is
-# ---------------------------------------------------------------------------
+# Each entry is either a path in this repository or a pinned upstream chart.
+# Both forms are here because both are honest about what the thing is: the
+# add-ons *are* upstream Helm charts, and wrapping them in a directory of
+# rendered YAML would hide their version and their provenance. The
+# configuration we write ourselves -- constraints, verifiers, alert rules -- is
+# a path, because it is ours.
+#
+# Chart versions are exact. docs/supply-chain-pins.md carries how each was
+# resolved; `targetRevision` on a chart source is the chart version, and a range
+# here would mean the cluster's contents change without a commit.
+#
+# The waves are not cosmetic:
+#
+#   -2  namespaces, because everything below is created inside one
+#   -1  the controllers that own CRDs and must be running before anything
+#       references them -- Gatekeeper above all, since it has to be admitting
+#       before the workloads it admits arrive
+#    0  their configuration: constraints, verifiers. Separate from the
+#       controllers because a Constraint needs the CRD its ConstraintTemplate
+#       creates, and that CRD does not exist until the template is applied
+#    1  scanning and observability
+#    2  alert rules, so the first request a new workload serves is already
+#       being measured against an SLO
+#    3  the workloads themselves
+#
+# A wave only advances when the previous one is Healthy, and ArgoCD computes the
+# health of an Application like any other resource -- which is what makes this
+# ordering real rather than a hint.
 apps:
   - name: namespaces
     path: gitops/platform/namespaces
     wave: -2
 
+  # --- wave -1: controllers ------------------------------------------------
+
   - name: gatekeeper
-    path: gitops/platform/gatekeeper
     wave: -1
     namespace: gatekeeper-system
+    repoURL: https://open-policy-agent.github.io/gatekeeper/charts
+    chart: gatekeeper
+    version: 3.23.1
+    values:
+      replicas: 2
+      # Audit tells you what is already running that would be rejected today.
+      # Without it, turning a constraint on only affects new workloads and the
+      # existing violations stay invisible.
+      auditInterval: 300
+      constraintViolationsLimit: 100
+      # Deny on a webhook timeout rather than admitting. This is the setting
+      # that decides what happens when the admission controller is unhealthy,
+      # and on a cluster that processes payments the answer is "nothing new
+      # starts", not "anything goes".
+      disabledBuiltins: ["{http.send}"]
+      validatingWebhookFailurePolicy: Fail
+      # ...except for the namespaces that would deadlock: Gatekeeper cannot
+      # admit its own pods, and locking out kube-system makes the cluster
+      # unrecoverable.
+      exemptNamespaces:
+        - gatekeeper-system
+        - kube-system
+      enableDeleteOperations: false
+      # The admission path must not depend on the capacity it admits. Gatekeeper
+      # runs on the managed node group, which Auto Mode does not scale and does
+      # not interrupt -- so a scale-down cannot take the webhook with it.
+      nodeSelector: *platformNodeSelector
+      tolerations: *platformTolerations
+      audit:
+        nodeSelector: *platformNodeSelector
+        tolerations: *platformTolerations
+
+  - name: ratify
+    wave: -1
+    namespace: ratify-system
+    repoURL: ghcr.io/ratify-project/ratify-chart
+    chart: ratify
+    version: 1.4.9
+    values:
+      # Ratify is an external data provider for Gatekeeper, not an admission
+      # controller in its own right: Gatekeeper asks it "is this image signed",
+      # and the answer is enforced by the constraint in policy/.
+      provider:
+        enableMutation: false
+      notationCerts: []
+      # Same reasoning as Gatekeeper: Gatekeeper calls Ratify during admission,
+      # so if Ratify is unreachable, admission fails. It belongs on the same
+      # non-interruptible capacity.
+      nodeSelector: *platformNodeSelector
+      tolerations: *platformTolerations
+
+  - name: external-secrets
+    wave: -1
+    namespace: external-secrets
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    version: 2.15.0
+    values:
+      installCRDs: true
+      # The service account the IRSA role trusts by name, and nothing else: the
+      # role's trust policy pins
+      # sub=system:serviceaccount:external-secrets:external-secrets, so renaming
+      # either half here breaks the assume rather than widening it
+      # (tf/modules/secrets).
+      #
+      # The ARN arrives through `tpl` from the globals Terraform passes at
+      # install, because it contains an account id.
+      serviceAccount:
+        create: true
+        name: external-secrets
+        annotations:
+          eks.amazonaws.com/role-arn: '{{ .Values.global.secretsOperatorRoleArn }}'
+      # External Secrets is in the startup path of every workload that needs a
+      # credential, which is all of them.
+      nodeSelector: *platformNodeSelector
+      tolerations: *platformTolerations
+      webhook:
+        create: true
+        nodeSelector: *platformNodeSelector
+        tolerations: *platformTolerations
+      certController:
+        create: true
+        nodeSelector: *platformNodeSelector
+        tolerations: *platformTolerations
+
+  - name: argo-rollouts
+    wave: -1
+    namespace: argo-rollouts
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-rollouts
+    version: 2.43.12
+    values:
+      installCRDs: true
+      # The dashboard is a second way to promote and abort a rollout, outside
+      # ArgoCD's RBAC. Promotion is a pipeline decision here.
+      dashboard:
+        enabled: false
+      # The controller drives every promotion and every abort. If it is
+      # evicted mid-canary the rollout stalls at whatever weight it had reached.
+      controller:
+        replicas: 2
+        nodeSelector: *platformNodeSelector
+        tolerations: *platformTolerations
+
+  # --- wave 0: the configuration those controllers consume -----------------
 
   - name: gatekeeper-policies
     path: policy
-    wave: -1
+    wave: 0
     namespace: gatekeeper-system
 
-  - name: ratify
+  - name: ratify-config
     path: gitops/platform/ratify
-    wave: -1
+    wave: 0
     namespace: ratify-system
 
-  - name: external-secrets
-    path: gitops/platform/external-secrets
-    wave: 0
-    namespace: external-secrets
+  # --- wave 1: scanning and observability ----------------------------------
 
   - name: trivy-operator
-    path: gitops/platform/trivy-operator
-    wave: 0
-    namespace: trivy-system
-
-  - name: argo-rollouts
-    path: gitops/platform/argo-rollouts
     wave: 1
-    namespace: argo-rollouts
+    namespace: trivy-system
+    repoURL: https://aquasecurity.github.io/helm-charts
+    chart: trivy-operator
+    version: 0.38.1
+    values:
+      # Rescans what is already running. The build-time scan cannot catch a CVE
+      # published after the image was built, which is the case most likely to
+      # matter for something that has been running for months.
+      trivy:
+        ignoreUnfixed: false
+      operator:
+        scanJobsConcurrentLimit: 2
+        vulnerabilityScannerScanOnlyCurrentRevisions: true
+        scanJobTimeout: 10m
+      # Deliberately *not* pinned to the platform pool. Scanning is not in the
+      # admission path and the scan jobs are bursty, which is what Auto Mode's
+      # capacity is for. The same reasoning applies to the observability stack
+      # and the OTel collector below: their absence is not an outage, so they do
+      # not get the protected capacity.
 
   - name: observability
+    wave: 1
+    namespace: observability
+    repoURL: https://victoriametrics.github.io/helm-charts
+    chart: victoria-metrics-k8s-stack
+    version: 0.99.1
+    values:
+      # One chart rather than four: VictoriaMetrics for storage, vmagent for
+      # scraping, vmalert for rules, Alertmanager for routing, Grafana for
+      # dashboards. They are versioned and upgraded together, which is what you
+      # want from components that only work as a set.
+      grafana:
+        enabled: true
+        defaultDashboardsEnabled: true
+      vmsingle:
+        spec:
+          retentionPeriod: 30d
+      # The default rules describe Kubernetes. The SLO rules -- which describe
+      # the checkout API -- are ours, and live in gitops/platform/observability.
+      defaultRules:
+        create: true
+
+  - name: otel-collector
+    wave: 1
+    namespace: observability
+    repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+    chart: opentelemetry-collector
+    version: 0.183.2
+    values:
+      mode: daemonset
+      image:
+        repository: otel/opentelemetry-collector-contrib
+      presets:
+        kubernetesAttributes:
+          enabled: true
+        logsCollection:
+          enabled: true
+
+  # --- wave 2: rules, before the workloads they measure --------------------
+
+  - name: alert-rules
     path: gitops/platform/observability
-    wave: 3
+    wave: 2
     namespace: observability
 
 # ---------------------------------------------------------------------------
@@ -162,7 +374,17 @@ apps:
 # ---------------------------------------------------------------------------
 workloads:
   enabled: true
-  wave: 2
+
+  # The service account the Rollout runs as. It is created by this chart rather
+  # than by gitops/, because its IRSA annotation contains an account id -- see
+  # templates/workload-serviceaccount.yaml. The name is pinned in the assets
+  # role's trust policy, so changing it here breaks the assume rather than
+  # widening it.
+  serviceAccountName: checkout
+  # Last. Everything a workload depends on -- the namespace, admission control,
+  # the Rollout CRD, its secrets, and the rules that will measure it -- is
+  # already Healthy by the time the first pod is scheduled.
+  wave: 3
   namespace: checkout
 
   # Each entry becomes an Application whose source is that tier's base path plus
