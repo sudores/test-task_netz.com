@@ -1,0 +1,29 @@
+# ---------------------------------------------------------------------------
+# Assessment source material. Marked confidential / do-not-redistribute by the
+# sender, and this repo is intended to be public. Never committed.
+# ---------------------------------------------------------------------------
+*.pdf
+
+# ---------------------------------------------------------------------------
+# Terraform. Note what is NOT ignored: .terraform.lock.hcl is committed on
+# purpose -- it is the provider hash pin (see docs/supply-chain-pins.md).
+# ---------------------------------------------------------------------------
+.terraform/
+.terraform.tfstate.lock.info
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.binary
+crash.log
+crash.*.log
+
+# This repo uses no variables files at all (env identity is derived, not passed).
+# Ignored so an accidental one can never be committed and quietly become an input.
+*.tfvars
+*.tfvars.json
+
+# Local editor / OS noise
+.idea/
+.vscode/
+*.swp
+.DS_Store
