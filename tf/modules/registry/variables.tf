@@ -31,7 +31,12 @@ variable "kms_key_arn" {
 }
 
 variable "keep_last_images" {
-  description = "How many tagged images to retain."
+  description = <<-EOT
+    How many build-tagged images to retain -- the ones the pipeline pushes per
+    commit, not the released ones. Releases are retained separately by
+    keep_release_images, because a count that mixes the two expires a release
+    whenever enough commits land after it.
+  EOT
   type        = number
   default     = 50
 
@@ -41,10 +46,82 @@ variable "keep_last_images" {
   }
 }
 
+variable "keep_release_images" {
+  description = <<-EOT
+    How many release-tagged images to retain.
+
+    A ceiling against unbounded growth, not a retention target: releases are the
+    one thing in this registry that must still exist when somebody needs to roll
+    back to a version rather than to a commit, and they arrive at release
+    cadence rather than at commit cadence. The default is high enough that the
+    rule effectively never fires for this service, which is the intended
+    behaviour -- the rule exists because an ECR lifecycle policy protects an
+    image by *claiming* it at a higher priority, so a release rule that did not
+    exist would hand release images to the build rule.
+  EOT
+  type        = number
+  default     = 500
+
+  validation {
+    condition     = var.keep_release_images >= 50
+    error_message = "Keep at least 50 release images: this is a ceiling against unbounded growth, and a low one turns it into a deletion policy for old versions."
+  }
+}
+
+variable "release_tag_prefix" {
+  description = <<-EOT
+    Tag prefix that marks a released image. "v", matching the v*.*.* tags
+    ci.yml adds to an already-promoted digest.
+
+    One prefix, not a list, and that is a property of ECR rather than a
+    simplification: tagPrefixList selects images carrying a tag matching every
+    prefix in it, so a list means AND and would quietly match almost nothing.
+  EOT
+  type        = string
+  default     = "v"
+
+  validation {
+    condition     = length(var.release_tag_prefix) > 0 && var.release_tag_prefix != var.build_tag_prefix
+    error_message = "release_tag_prefix must be non-empty and different from build_tag_prefix, or the two retention rules select the same images."
+  }
+}
+
+variable "build_tag_prefix" {
+  description = <<-EOT
+    Tag prefix the pipeline pushes per commit. "sha-", matching the
+    sha-<commit> tag deploy.yml pushes.
+
+    Deliberately not a prefix of the cosign artifact tags (sha256-<digest>.sig):
+    "sha-" does not match "sha256-", so signatures are not counted or expired by
+    the build rule.
+  EOT
+  type        = string
+  default     = "sha-"
+
+  validation {
+    condition     = length(var.build_tag_prefix) > 0
+    error_message = "build_tag_prefix must be non-empty: an empty prefix selects every tagged image, which is the rule this policy was written to remove."
+  }
+}
+
 variable "untagged_expiry_days" {
-  description = "Expire untagged images after this many days."
+  description = <<-EOT
+    Expire untagged images after this many days.
+
+    Safe for this pipeline because every pushed image is tagged sha-<commit>, so
+    an untagged manifest here is a dangling one. It would stop being safe if the
+    build ever became multi-architecture: the child manifests of an image index
+    are untagged, and ECR will expire them out from under the index. The build
+    is single-platform (linux/amd64, attestations off) in
+    .github/actions/build-image, which is what makes this rule harmless today.
+  EOT
   type        = number
   default     = 7
+
+  validation {
+    condition     = var.untagged_expiry_days >= 1
+    error_message = "untagged_expiry_days must be at least 1: expiring same-day would race the pipeline's own push-then-tag sequence."
+  }
 }
 
 variable "enable_enhanced_scanning" {
