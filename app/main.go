@@ -24,6 +24,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -568,9 +569,16 @@ func (m *metrics) serve(w http.ResponseWriter, _ *http.Request) {
 	snap := m.snapshot()
 	digest := digestLabel(m.digest)
 
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	// Rendered into a buffer and written once, rather than streamed to the
+	// ResponseWriter a line at a time. Two reasons, and the second is why the
+	// linter was right to object to the unchecked writes this replaces: a
+	// scrape response is a few kilobytes, so there is nothing to stream; and a
+	// write that fails half way through leaves a truncated exposition, which a
+	// parser reads as a metric that has stopped existing rather than as an
+	// error. One write means the response is either complete or absent.
+	var b bytes.Buffer
 
-	fmt.Fprint(w, "# HELP http_requests_total Requests by route and status class.\n# TYPE http_requests_total counter\n")
+	b.WriteString("# HELP http_requests_total Requests by route and status class.\n# TYPE http_requests_total counter\n")
 	for _, l := range sortedLabels(snap.counts) {
 		// The digest fragment goes *inside* the braces, which is what the
 		// %s between %q and the closing brace is doing. It used to be emitted
@@ -580,7 +588,7 @@ func (m *metrics) serve(w http.ResponseWriter, _ *http.Request) {
 		// IMAGE_DIGEST is set -- that is, every cluster -- this counter did not
 		// exist. Nothing noticed, because the digest is unset in the unit tests
 		// and the DAST job only greps for the metric name.
-		fmt.Fprintf(w, "http_requests_total{route=%q,status=%q%s} %d\n", l.route, l.status, digest, snap.counts[l])
+		fmt.Fprintf(&b, "http_requests_total{route=%q,status=%q%s} %d\n", l.route, l.status, digest, snap.counts[l])
 	}
 
 	// No digest label on the histogram, deliberately.
@@ -594,19 +602,30 @@ func (m *metrics) serve(w http.ResponseWriter, _ *http.Request) {
 	// digest to name the image to roll back to. Adding it here would multiply
 	// eleven series per route by a label that changes on every deploy, for no
 	// query that reads it.
-	fmt.Fprint(w, "# HELP http_request_duration_seconds Request duration by route.\n# TYPE http_request_duration_seconds histogram\n")
+	b.WriteString("# HELP http_request_duration_seconds Request duration by route.\n# TYPE http_request_duration_seconds histogram\n")
 	for _, route := range slices.Sorted(maps.Keys(snap.hist)) {
 		counts := snap.hist[route]
 		var cumulative uint64
-		for i, b := range m.buckets {
+		for i, bound := range m.buckets {
 			cumulative += counts[i]
-			fmt.Fprintf(w, "http_request_duration_seconds_bucket{route=%q,le=%q} %d\n", route, strconv.FormatFloat(b, 'g', -1, 64), cumulative)
+			fmt.Fprintf(&b, "http_request_duration_seconds_bucket{route=%q,le=%q} %d\n", route, strconv.FormatFloat(bound, 'g', -1, 64), cumulative)
 		}
 		cumulative += counts[len(counts)-1]
-		fmt.Fprintf(w, "http_request_duration_seconds_bucket{route=%q,le=\"+Inf\"} %d\n", route, cumulative)
-		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q} %g\n", route, snap.sum[route])
-		fmt.Fprintf(w, "http_request_duration_seconds_count{route=%q} %d\n", route, cumulative)
+		fmt.Fprintf(&b, "http_request_duration_seconds_bucket{route=%q,le=\"+Inf\"} %d\n", route, cumulative)
+		fmt.Fprintf(&b, "http_request_duration_seconds_sum{route=%q} %g\n", route, snap.sum[route])
+		fmt.Fprintf(&b, "http_request_duration_seconds_count{route=%q} %d\n", route, cumulative)
 	}
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+
+	// Discarded deliberately, and the explicit assignment is the point: the
+	// response has already begun so there is nothing to tell the client, and
+	// the metrics type holds no logger on purpose -- it is a value the server
+	// owns rather than a component with its own dependencies. A scrape that
+	// keeps failing surfaces as CheckoutMetricsMissing, which is the alert
+	// built for exactly this and a better signal than a line in a log nothing
+	// aggregates.
+	_, _ = w.Write(b.Bytes())
 }
 
 // Sorted, so two consecutive scrapes differ only where the numbers differ and a
@@ -714,19 +733,24 @@ func (s *server) instrument(next http.Handler) http.Handler {
 
 			status := fmt.Sprintf("%dxx", rec.status/100)
 			s.metrics.observe(route, status, elapsed.Seconds())
+
+			// Logged in here with the observation rather than after
+			// ServeHTTP, for the same reason: a panicking request is the one
+			// most worth having a line for, and after the unwind there is no
+			// code left to write it.
+			//
+			// The probes are quiet; everything else is logged once, structured.
+			if route != "GET /healthz" && route != "GET /readyz" && route != "GET /metrics" {
+				s.log.Info("request",
+					"method", r.Method,
+					"route", route,
+					"status", rec.status,
+					"duration_ms", elapsed.Milliseconds(),
+				)
+			}
 		}()
 
 		next.ServeHTTP(rec, r)
-
-		// The probes are quiet; everything else is logged once, structured.
-		if route != "GET /healthz" && route != "GET /readyz" && route != "GET /metrics" {
-			s.log.Info("request",
-				"method", r.Method,
-				"route", route,
-				"status", rec.status,
-				"duration_ms", elapsed.Milliseconds(),
-			)
-		}
 	})
 }
 
