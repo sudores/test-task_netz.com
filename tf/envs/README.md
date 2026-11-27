@@ -8,8 +8,8 @@ environment. There is no `main.tf` here, and that is the design.
 The brief's suggested layout is `envs/{staging,prod}` as two root modules. That
 duplicates the whole stack per environment and then relies on review discipline
 to keep the copies honest — which is exactly how staging stops resembling
-production. Instead there is **one** stack in `terraform/`, re-initialised
-against a different backend file:
+production. Instead there is **one** stack in `tf/`, re-initialised against a
+different backend file:
 
 ```bash
 # production
