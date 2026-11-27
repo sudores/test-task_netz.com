@@ -58,8 +58,17 @@ module "eks" {
   subnet_ids               = var.subnet_ids
   control_plane_subnet_ids = var.control_plane_subnet_ids
 
-  endpoint_private_access      = true
-  endpoint_public_access       = var.endpoint_public_access
+  endpoint_private_access = true
+  endpoint_public_access  = var.endpoint_public_access
+
+  # Passed through unconditionally, including when it is empty. Worth knowing
+  # why that is safe rather than assuming it: publicAccessCidrs is optional at
+  # the EKS API and an absent value means 0.0.0.0/0, so an empty list is not
+  # "deny all" -- it is "whatever EKS decides", which is everything. What makes
+  # it safe here is that the variable pair cannot be in that state: the
+  # validations refuse an enabled public endpoint with an empty list, so an
+  # empty list only ever reaches this line with the endpoint turned off, where
+  # it has no effect at all.
   endpoint_public_access_cidrs = var.public_access_cidrs
 
   enabled_log_types                      = var.log_types
