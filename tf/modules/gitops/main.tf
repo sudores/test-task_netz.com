@@ -37,8 +37,39 @@ locals {
   # from the IdP. Written out explicitly rather than left to the chart's
   # defaults, because the chart's default is a readonly role for everyone
   # authenticated and that is not a decision to inherit by accident.
+  #
+  # Rows are scoped by AppProject *name*, and charts/platform now defines three
+  # of them: platform-root (the root Application), platform (the add-ons) and
+  # platform-tenants (the workloads the pipeline writes). Two consequences that
+  # are worth stating because neither announces itself:
+  #
+  #   1. Renaming a project silently removes human access to it rather than
+  #      failing. There is no referential integrity between this string and the
+  #      project it names. That is why the add-on project kept the name
+  #      "platform" when it was split out, and why a future rename is a change
+  #      to this file in the same commit.
+  #   2. The rows are written out per project instead of collapsed to
+  #      platform*/*. ArgoCD's glob matcher treats "/" as a separator, so the
+  #      compact form would work today -- and would silently pick up a fourth
+  #      project nobody reviewed, which is the next finding rather than a
+  #      convenience.
+  #
+  # Without the platform-root and platform-tenants rows, a platform admin cannot
+  # act on two of the three projects, which breaks the break-glass procedure in
+  # charts/platform/README.md during exactly the incident it exists for.
+  #
+  # Both of the lesser roles get read-only on platform-root and no sync: a
+  # release manager needs to see whether the platform itself is healthy before
+  # promoting into it, but syncing the root application is how the trust
+  # boundary gets reapplied, and that is a platform-admin action.
+  #
+  # Nothing is written inside the CSV itself but policy rows. Casbin does skip
+  # lines beginning with "#", but an authorisation policy is the wrong place to
+  # rely on a parser detail that cannot be checked without running the server.
   rbac_policy_csv = <<-CSV
     p, role:platform-admin, applications, *, platform/*, allow
+    p, role:platform-admin, applications, *, platform-root/*, allow
+    p, role:platform-admin, applications, *, platform-tenants/*, allow
     p, role:platform-admin, repositories, *, *, allow
     p, role:platform-admin, clusters, get, *, allow
     p, role:platform-admin, projects, get, *, allow
@@ -49,8 +80,18 @@ locals {
     p, role:release-manager, applications, action/*, platform/*, allow
     p, role:release-manager, logs, get, platform/*, allow
 
+    p, role:release-manager, applications, get, platform-tenants/*, allow
+    p, role:release-manager, applications, sync, platform-tenants/*, allow
+    p, role:release-manager, applications, action/*, platform-tenants/*, allow
+    p, role:release-manager, logs, get, platform-tenants/*, allow
+
+    p, role:release-manager, applications, get, platform-root/*, allow
+
     p, role:developer, applications, get, platform/*, allow
     p, role:developer, logs, get, platform/*, allow
+    p, role:developer, applications, get, platform-tenants/*, allow
+    p, role:developer, logs, get, platform-tenants/*, allow
+    p, role:developer, applications, get, platform-root/*, allow
 
     g, ${var.rbac_groups.platform_admins}, role:platform-admin
     g, ${var.rbac_groups.release_managers}, role:release-manager
