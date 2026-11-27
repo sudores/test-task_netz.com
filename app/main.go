@@ -1,6 +1,6 @@
 // Zenith checkout service -- the demo workload the platform exists to carry.
 //
-// Two deliberate properties, both of which exist to serve the pipeline rather
+// Three deliberate properties, all of which exist to serve the pipeline rather
 // than the product:
 //
 //  1. The dependency graph is empty. Standard library only, so there is no
@@ -14,6 +14,13 @@
 //     on "the revision I just pushed is the one answering requests" without
 //     holding any cluster credentials -- it asks the question from outside,
 //     the same way a user would.
+//
+//  3. There are two listeners. The probes, /version and the one business
+//     endpoint are on the port the Ingress exposes; /metrics is on a second
+//     port it never points at. A scrape target that names the running image
+//     digest and the whole route table is reconnaissance for anyone outside
+//     and of no use to a merchant, and the in-cluster scraper can reach a pod
+//     port directly without the Ingress being involved at all.
 package main
 
 import (
@@ -69,46 +76,25 @@ func main() {
 		log.Warn("tenant binding disabled: neither TENANT_HOSTS nor SHARED_HOSTS is set, so POST /api/checkout accepts any merchant_id")
 	}
 
-	mux := http.NewServeMux()
-
-	// Liveness. Deliberately the cheapest possible answer: it must not touch a
-	// database, a cache or anything else that can be slow, because a liveness
-	// probe that depends on a dependency turns that dependency's latency into
-	// a restart loop across every pod at once.
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-
-	// Readiness. Separate from liveness because they answer different
-	// questions: "should I be killed" and "should I be sent traffic". This one
-	// flips to 503 the moment a shutdown starts, so the load balancer drains
-	// the pod before the listener closes.
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if !app.ready.Load() {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
-	})
-
-	// What the promotion gate reads.
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{
-			"revision": buildRevision,
-			"digest":   buildDigest,
-		})
-	})
-
-	mux.HandleFunc("GET /metrics", app.metrics.serve)
-	mux.HandleFunc("POST /api/checkout", app.checkout)
-
-	addr := ":" + envOr("PORT", "8080")
-	srv := &http.Server{
-		Handler: app.instrument(mux),
-		Addr:    addr,
+	public := &http.Server{
+		Addr:    ":" + envOr("PORT", "8080"),
+		Handler: app.instrument(app.publicRoutes()),
 
 		// Unbounded header and body reads are how a single slow client holds a
 		// goroutine open; these are the cheapest backstop there is.
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	// Same timeouts on the operational listener. It is only reachable from
+	// inside the cluster, but "only reachable from inside the cluster" is a
+	// property of a NetworkPolicy nobody has written yet, not of this process.
+	admin := &http.Server{
+		Addr:    ":" + envOr("METRICS_PORT", "9090"),
+		Handler: app.instrument(app.adminRoutes()),
+
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -134,13 +120,33 @@ func main() {
 
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
+		if err := public.Shutdown(shutdownCtx); err != nil {
 			log.Error("graceful shutdown failed", "error", err)
+		}
+
+		// The scrape listener closes last, so the final scrape of a pod that is
+		// draining still reports the requests it served while draining. Closing
+		// it first would hide exactly the window a rollout is judged on.
+		if err := admin.Shutdown(shutdownCtx); err != nil {
+			log.Error("graceful shutdown of the metrics listener failed", "error", err)
 		}
 	}()
 
-	log.Info("listening", "addr", addr, "revision", buildRevision, "digest", buildDigest)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	go func() {
+		log.Info("listening for scrapes", "addr", admin.Addr)
+		if err := admin.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			// Fatal on purpose. A pod that serves traffic but cannot be scraped
+			// is invisible to the canary analysis, and an analysis that measures
+			// nothing approves everything -- so the safe failure is no pod
+			// rather than an unmeasured one. Exiting here fails the startup
+			// probe and stops the rollout.
+			log.Error("metrics listener stopped", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	log.Info("listening", "addr", public.Addr, "revision", buildRevision, "digest", buildDigest)
+	if err := public.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
@@ -152,6 +158,66 @@ type server struct {
 	metrics *metrics
 	tenants *tenancy
 	ready   atomic.Bool
+}
+
+// publicRoutes is the surface the Ingress exposes. The tests build their
+// handler with this function rather than with their own copy of the route
+// table: a copied route table is how a routing test keeps passing after the
+// routing it was meant to cover has moved.
+func (s *server) publicRoutes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
+	mux.HandleFunc("GET /version", s.version)
+	mux.HandleFunc("POST /api/checkout", s.checkout)
+	return mux
+}
+
+// adminRoutes is the surface only the cluster sees: the scrape target, on a
+// port no Ingress rule names. The probes are deliberately not duplicated here
+// -- the kubelet and the ALB look for them on the service port, and two places
+// to answer "am I ready" is one place to answer it differently.
+func (s *server) adminRoutes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", s.metrics.serve)
+	return mux
+}
+
+// Liveness. Deliberately the cheapest possible answer: it must not touch a
+// database, a cache or anything else that can be slow, because a liveness
+// probe that depends on a dependency turns that dependency's latency into a
+// restart loop across every pod at once.
+func (s *server) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// Readiness. Separate from liveness because they answer different questions:
+// "should I be killed" and "should I be sent traffic". This one flips to 503
+// the moment a shutdown starts, so the load balancer drains the pod before the
+// listener closes.
+func (s *server) readyz(w http.ResponseWriter, _ *http.Request) {
+	if !s.ready.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+// What the promotion gate reads.
+//
+// This one stays on the public listener, with the exposure that implies: it
+// names the commit and the image digest, which is enough to map a running pod
+// to public source. It is here because scripts/healthgate.sh asks for it from a
+// GitHub runner over the real hostname, which is what lets the pipeline decide
+// whether a digest is serving without holding any cluster credentials. Moving
+// it to the admin listener would mean giving CI a path into the cluster, and a
+// commit id is a much smaller thing to publish than that. Neither field is a
+// credential; if either ever becomes one, this decision changes.
+func (s *server) version(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"revision": buildRevision,
+		"digest":   buildDigest,
+	})
 }
 
 type checkoutRequest struct {
@@ -497,7 +563,7 @@ func (m *metrics) snapshot() snapshot {
 	return s
 }
 
-func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
+func (m *metrics) serve(w http.ResponseWriter, _ *http.Request) {
 	snap := m.snapshot()
 	digest := digestLabel(m.digest)
 
@@ -505,8 +571,8 @@ func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
 
 	fmt.Fprint(w, "# HELP http_requests_total Requests by route and status class.\n# TYPE http_requests_total counter\n")
 	for _, l := range sortedLabels(snap.counts) {
-		// The digest fragment goes *inside* the braces, which is what the %s
-		// between %q and the closing brace is doing. It used to be emitted
+		// The digest fragment goes *inside* the braces, which is what the
+		// %s between %q and the closing brace is doing. It used to be emitted
 		// after the brace: the line read
 		// http_requests_total{route="...",status="2xx"},digest="sha256:..." 1
 		// which no Prometheus parser accepts, so in every environment where

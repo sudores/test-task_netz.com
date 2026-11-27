@@ -69,8 +69,11 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 
 COPY --from=build /out/checkout /usr/local/bin/checkout
 
-# Documentation only -- the Service and the Rollout decide the real port.
+# Documentation only -- the Service and the Rollout decide the real ports. Two
+# of them: 8080 is what the Ingress exposes, 9090 is the scrape target, and the
+# split is the reason /metrics is not reachable from the internet (main.go).
 EXPOSE 8080
+EXPOSE 9090
 
 # Already this base image's default. Stated anyway, so that a reader does not
 # have to know that, and so that a future base image change cannot quietly make
