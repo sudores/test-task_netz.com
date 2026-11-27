@@ -141,7 +141,7 @@ jobs:
             # commit. Renames are checked on both names: moving a file out of
             # the overlay is as much a change to it as editing it.
             paths="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}" \
-              --jq '.files[] | .filename, (.previous_filename // empty)')"
+              --jq '.files[]? | .filename, (.previous_filename // empty)')"
 
             if [ -z "${paths}" ]; then
               echo "::error::${sha} is a pipeline commit with no files; expected exactly one overlay file."
