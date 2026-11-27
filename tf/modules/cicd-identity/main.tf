@@ -643,13 +643,20 @@ data "aws_iam_policy_document" "non_negotiable_denies" {
 # boundary and the reason most of them are quietly disabled later:
 #
 #   1. Every module that creates an IAM role must set permissions_boundary to
-#      this policy, or CreateRole is refused. Today modules/secrets,
-#      modules/assets and the upstream EKS module inside modules/cluster all
-#      create roles and none of them accept a boundary, so the stack cannot
-#      apply until they do. That is fail-closed on purpose. The alternative is
-#      an exemption list, and every entry on such a list is a role name an
-#      escalating pipeline may create unbounded -- which is the hole this
-#      policy exists to close, reopened by configuration.
+#      this policy, or CreateRole is refused -- so modules/secrets,
+#      modules/assets and modules/cluster each take it as a *required* input,
+#      and modules/cluster passes it on three times because the upstream EKS
+#      module creates three roles of its own. Required, not optional: an
+#      optional input would turn a plan-time missing argument into an
+#      AccessDenied part-way through an apply.
+#
+#      What was considered and rejected is an exemption list, because every
+#      entry on one is a role name an escalating pipeline may create unbounded
+#      -- the hole this policy exists to close, reopened by configuration. The
+#      one unavoidable exception is CreateServiceLinkedRole, which is not
+#      boundary-conditioned because a service-linked role cannot carry a
+#      boundary at all; its trust names one service, so no principal here can
+#      assume it.
 #   2. The boundary policy cannot be edited by the pipeline that created it, so
 #      changing anything in the deny document is a break-glass apply.
 #   3. The deploy pause parameter cannot be created by the pipeline (see

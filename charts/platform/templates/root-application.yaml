@@ -1,6 +1,6 @@
 # The self-managing root.
 #
-# Terraform installs this chart once, with ignore_changes = all, and then never
+# Terraform installs this chart once, with ignore_changes = [version], and never
 # touches it again. This Application points ArgoCD at the same chart in Git, so
 # from the second reconcile onwards the platform manages itself: a change to
 # values.yaml is a pull request, not a terraform apply.

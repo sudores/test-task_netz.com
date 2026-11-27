@@ -502,6 +502,7 @@ passes. Each is a prerequisite with a named owner rather than a bug:
 | `codeowners` | the `@zenith-ai` org does not exist, so every owner resolves to nobody. Not a required check, for that reason |
 | `trivy config` over the initialised `tf/` tree | expected to flag the EKS API endpoint realised inside the downloaded upstream module. Predicted from the configuration, not observed — `.trivyignore` does not exist yet and is created by the first accepted finding |
 | `terraform.yml` plan | `-lockfile=readonly` fails closed until `.terraform.lock.hcl` is committed, and the trusted-workflow `fileexists()` precondition means a trust naming a file not in the commit is a plan error rather than a pre-authorised slot |
+| `check-manifests.py` signature assertion | all three AppProjects render with no `signatureKeys`, because that is the documented bootstrap state: the key database is empty, and an AppProject requiring a key the server does not have refuses to sync every Application in the project — including the root Application that manages it, so a fix committed to Git could not reach the cluster. `tf/main.tf` sets `require_signed_revisions = false` explicitly and the chart's list is empty, deliberately together. Turning it on is one change that moves both |
 
 ### Also absent
 

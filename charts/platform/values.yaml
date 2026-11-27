@@ -121,10 +121,24 @@ projects:
   # tag, never a commit SHA, and only to Git sources -- the add-ons below come
   # from chart repositories and are covered by their version pins instead
   # (docs/supply-chain-pins.md).
-  signatureKeys:
-    # The key material itself is loaded by tf/modules/gitops from
-    # var.gpg_public_keys, which is empty until someone populates it.
-    - 4AEE18F83AFDEB23
+  # Empty, deliberately, and this is the other half of a boundary that has to
+  # be switched on in one move. The key material is loaded by tf/modules/gitops
+  # from var.gpg_public_keys, which has none; an AppProject that requires a key
+  # the server does not have refuses to sync every Application in the project,
+  # including the root Application that manages the project -- so a fix
+  # committed to Git could not reach the cluster, and the only field resolution
+  # left removes the boundary permanently.
+  #
+  # The template renders this with `with`, so an empty list emits no
+  # signatureKeys at all rather than an empty one.
+  #
+  # Turning it on is three steps in tf/modules/gitops/README.md, and the last
+  # of them is restoring the one line below and setting
+  # require_signed_revisions = true in tf/main.tf, together:
+  #
+  #   signatureKeys:
+  #     - 4AEE18F83AFDEB23   # GitHub's web-flow key; see the paragraph above
+  signatureKeys: []
 
   # -------------------------------------------------------------------------
   # The self-managing root.
@@ -752,6 +766,38 @@ apps:
           enabled: true
         logsCollection:
           enabled: true
+
+      # There is no log backend in this platform, and this block is here so
+      # that fact is declared rather than discovered.
+      #
+      # Without it the chart's default pipeline applies: the logsCollection
+      # preset adds a filelog receiver, the records are enriched, and then the
+      # default exporter drops them. The DaemonSet runs, the `observability`
+      # namespace carries a deliberate Pod Security `baseline` exception
+      # justifying its host-filesystem access (gitops/platform/namespaces), and
+      # nothing anywhere is broken enough to alert -- which makes a collector
+      # that collects and discards worse than no collector at all, because its
+      # presence reads as working.
+      #
+      # So the exporter is named. `debug` with no verbosity writes a count, not
+      # the records, so this is cheap rather than a second copy of every log
+      # line, and the pipeline below is exactly what the preset would have
+      # built. Choosing a destination is one change here plus one add-on:
+      # VictoriaLogs is the obvious one, since the VictoriaMetrics stack is
+      # already installed in this namespace and speaks the same operator.
+      #
+      # Two things to add in the same change as a real exporter, not after it:
+      # file_storage with a sending_queue, because a collector restart
+      # otherwise loses what it buffered and that is precisely the moment the
+      # logs matter; and a redaction processor, because on a checkout path the
+      # collector is the right chokepoint for it rather than every service.
+      config:
+        exporters:
+          debug: {}
+        service:
+          pipelines:
+            logs:
+              exporters: [debug]
 
   # --- wave 2: rules, before the workloads they measure --------------------
 

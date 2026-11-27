@@ -232,8 +232,13 @@ def check_appproject(doc, report):
     if not spec.get("signatureKeys"):
         report(
             f"AppProject/{name}: no signatureKeys, so ArgoCD will sync any revision that "
-            "reaches the branch. This is the second trust root -- the one that does not "
-            "trust GitHub -- and without it the only signature check is the pipeline's own."
+            "reaches the branch and the only signature check left is the pipeline's own, "
+            "before the merge. Note what this is not: the key this would hold is GitHub's "
+            "web-flow key, so it proves a commit took GitHub's API path, not who wrote it "
+            "-- one trust root observed twice. What it does buy is that a commit pushed "
+            "over Git with a stolen deploy key cannot be synced. Expected to fail until "
+            "tf/modules/gitops's var.gpg_public_keys has the key; see README's deliberately "
+            "red gates."
         )
 
     for role in spec.get("roles") or []:

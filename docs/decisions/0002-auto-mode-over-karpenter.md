@@ -42,8 +42,13 @@ Costs, accepted knowingly:
   and CoreDNS are redundant because AWS operates them. AWS documentation is explicit that as soon as
   non-Auto compute joins, those add-ons are required again for the managed nodes. So the node group
   buys scheduling independence for admission and costs three add-ons — which is why it stays small.
-- **Auto Mode carries a per-instance management fee** on top of EC2. `COST_NOTES.md` must quantify
-  it against the pricing page; it is not quantified here because it has not been verified.
+- **Auto Mode carries a per-instance management fee** on top of EC2.
+  [`COST_NOTES.md`](../../COST_NOTES.md) names it as a real line item and reasons about its shape —
+  proportional to Auto capacity, additive to the instance rate, and avoided on the managed node
+  pool. It deliberately does not quote a rate, here or there: there is no account and no usage data
+  in this environment, so a figure would be invented rather than measured. Reading it off the
+  pricing page and multiplying it by the managed pool's floor is the one calculation worth doing
+  first.
 - **Less tuning freedom.** Only the two built-in node pools are enabled, and node AMIs and their
   replacement cadence are AWS's. Workloads must tolerate node replacement, which they should anyway.
 - CoreDNS has to be pinned away from Auto capacity, or a consolidation decision can evict cluster

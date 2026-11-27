@@ -5,8 +5,9 @@
 
 ## Context
 
-This repository provisions two AWS accounts — prod and staging — plus a third holding the
-CloudTrail evidence bucket and the break-glass role. It assumes those accounts sit inside an AWS
+This repository provisions two AWS accounts — prod and staging — plus, in each of those accounts, a bootstrap stack
+(`tf/s3_state`) holding the Terraform state bucket, the CloudTrail evidence bucket and the
+break-glass role — applied by a human, never by the pipeline, which is the point. It assumes those accounts sit inside an AWS
 Organization, and it manages none of it: no `aws_organizations_organization`, no
 `aws_organizations_organizational_unit`, no `aws_organizations_policy`. `organizations:*` is denied
 outright to the role that applies this stack
@@ -29,8 +30,8 @@ ceiling you can raise is not a ceiling. Every control in this repository would b
 - The permissions boundary in `cicd-identity` is the strongest preventive control here, and it
   works because the pipeline cannot detach or rewrite it. An SCP that the pipeline could edit sits
   *above* that boundary; editing the SCP is a shorter path than defeating the boundary.
-- The `DenyAuditTampering` statements stop the pipeline deleting a trail or stopping logging. An
-  SCP is the control that stops it *in the account at all*, independent of which role is used. If
+- The `DenyStoppingOrErasingDetection` statements stop the pipeline deleting a trail or stopping
+  logging. An SCP is the control that stops it *in the account at all*, independent of which role is used. If
   the pipeline writes the SCP, the deny is decoration.
 - The whole design argument in [0008](0008-terraform-runs-only-in-ci.md) is that no human holds
   Terraform access, so CI is the only principal. That makes CI the most privileged identity in the
@@ -86,7 +87,7 @@ tags or two unrelated accounts, for reasons that compound:
    registries, roles and secrets, so "it worked in staging" would partly be measuring prod's
    configuration. Separate accounts with one code path
    ([0001](0001-one-stack-env-from-credentials.md)) mean every difference is declared in
-   `fleet.tf`, and the environment is *derived* from credentials rather than asserted — which is
+   `tf/main.tf`'s locals, and the environment is *derived* from credentials rather than asserted — which is
    only possible because the account id is the environment's identity.
 3. **It is what makes SCPs available at all.** SCPs attach to OUs and accounts. Without an
    Organization the guardrails in the table above have no home, and the strongest preventive

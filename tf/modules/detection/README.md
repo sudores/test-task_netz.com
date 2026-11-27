@@ -106,4 +106,6 @@ audit log monitoring and runtime monitoring are the expensive features —
 runtime monitoring is per node-hour and malware protection is per GB scanned.
 Production enables all five; staging keeps object access, cluster audit and
 Lambda network logs, and drops the two that bill per node-hour and per GB.
-Numbers are in `COST_NOTES.md`.
+`COST_NOTES.md` has the pricing models and which features dominate. It does
+not quote rates, deliberately: nothing here has an account or usage data behind
+it, so a total would be a fabrication presented as an estimate.

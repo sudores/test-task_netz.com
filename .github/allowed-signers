@@ -10,11 +10,23 @@
 # answers "and that account is allowed to commit here". The key material itself
 # is GitHub's to vouch for.
 #
-# The independent check happens in the cluster: the ArgoCD AppProject verifies
-# commit signatures against its own GPG key database
-# (charts/platform/values.yaml, project.signatureKeys), which does not trust
-# GitHub. Two checks, two trust roots, and a compromise of either one alone
-# does not get a commit deployed.
+# The second check happens in the cluster: the ArgoCD AppProjects verify commit
+# signatures against the GPG key database in argocd-gpg-keys-cm
+# (charts/platform/values.yaml, projects.signatureKeys). It is not a second
+# trust root, and an earlier version of this comment claiming two was wrong.
+# The only key that database will hold is GitHub's web-flow key, so what the
+# cluster-side check proves is that a commit was created through GitHub's own
+# API or web UI -- by anybody. It conveys no authorship at all.
+#
+# What it does buy, which is not nothing: a commit pushed with Git directly
+# cannot satisfy it, so a stolen deploy key or a compromised repo-server cannot
+# inject a revision ArgoCD will sync. Authorship is answered only by the check
+# below, against this file, and that is GitHub's word for both halves. One trust
+# root, observed twice -- not two.
+#
+# A genuine second root needs a signing key GitHub does not hold, which means a
+# key to store, rotate and leak. This platform chose no key over independent
+# authorship; that is the trade, not an oversight.
 
 # The pipeline. Commits are created through the GitHub Contents API, so they are
 # signed with GitHub's web-flow key and this account is the committer.
@@ -40,4 +52,4 @@ web-flow
 # platform team logins. An empty
 # list here would be a repository nobody can commit to, which is why the check
 # fails loudly if this file has no entries rather than defaulting to permissive.
-platform-admin
+sudores

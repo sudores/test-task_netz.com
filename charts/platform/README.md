@@ -206,7 +206,11 @@ ApplicationSet, with `selfHeal: true` — so suspending a single Application
 without suspending the root first is reverted by the root within one
 reconciliation interval. Suspending the root sticks, because the only thing that
 manages the root is Terraform's `helm_release`, which runs with
-`ignore_changes = all` and only in CI.
+`ignore_changes = [version]` and only in CI. The narrowing matters
+operationally and is easy to misread: a freeze applied by hand to the root
+Application survives every apply **except** one that also changes something
+Terraform owns in `values`. So while the controller is scaled down, nothing
+touching `tf/` should be merged.
 
 Both commands need `applications, update` on the project the application is in.
 That is the server-level `policy.csv` in `tf/modules/gitops`, which today has

@@ -19,6 +19,15 @@
 # ---------------------------------------------------------------------------
 
 locals {
+  # Where an alert actually goes. One list, consumed by both the security topics
+  # in modules/detection and the daily budget in modules/guardrails.
+  #
+  # PLACEHOLDER: a real address, and preferably a second channel that is not
+  # email. An email subscription is the one delivery path that silently does not
+  # work -- it stays in PendingConfirmation until somebody clicks a link, and
+  # Terraform reports it as created either way.
+  alert_email_addresses = ["platform-oncall@zenith-ai.example"] # PLACEHOLDER
+
   prefix = "zenith"
 
   # PLACEHOLDER account ids. This map is the environment channel, so it is also
@@ -188,6 +197,19 @@ module "guardrails" {
   # A daily budget, not a monthly one: a monthly budget tells you about a
   # runaway on the 28th.
   daily_budget_usd = { prod = 250, staging = 60 }[local.env]
+
+  # Without this the budget notification had one destination, the SNS topic --
+  # and nothing subscribes to that topic, so the daily budget published into a
+  # correctly encrypted, correctly source-scoped topic that reached nobody. A
+  # cost brake whose alert arrives nowhere is not a brake.
+  #
+  # Budgets takes email subscribers directly as well as a topic ARN, so these
+  # addresses are notified whether or not anything is subscribed to the topic.
+  # That is deliberate belt-and-braces for this one alert: an SNS email
+  # subscription sits in PendingConfirmation until a human clicks a link while
+  # Terraform reports it created, so "the topic has a subscriber" is not a
+  # claim this configuration can make.
+  budget_subscriber_emails = local.alert_email_addresses
 }
 
 module "detection" {
@@ -240,9 +262,11 @@ module "detection" {
 
   alerts_kms_key_arn = module.guardrails.alerts_kms_key_arn
 
-  # PLACEHOLDER. Empty would mean every rule below fires into a topic nobody is
-  # subscribed to, which is a recorded bypass rather than a noticed one.
-  alert_email_addresses = ["platform-oncall@zenith-ai.example"] # PLACEHOLDER
+  # Empty would mean every rule below fires into a topic nobody is subscribed
+  # to, which is a recorded bypass rather than a noticed one. Defined once in
+  # locals because the budget alerts need the same list, and two copies of a
+  # placeholder is one that gets forgotten.
+  alert_email_addresses = local.alert_email_addresses
 
   # The two identities and the one parameter whose use is an event in itself.
   break_glass_role_arn    = local.break_glass_role_arn
@@ -304,21 +328,18 @@ module "cicd_identity" {
   # The recovery identity, which no role this stack creates may modify.
   protected_role_names = [local.break_glass_role_name]
 
-  # Pending, and deliberately not papered over: this module now refuses
-  # CreateRole for any role that does not carry
-  # module.cicd_identity.permissions_boundary_policy_arn. Three module calls in
-  # this file create roles and cannot yet be given it, because their modules do
-  # not declare the input:
+  # This module refuses CreateRole for any role that does not carry
+  # module.cicd_identity.permissions_boundary_policy_arn, so every other module
+  # in this file that creates a role takes it as a *required* input and is
+  # passed it above: module "secrets", module "merchant_assets", and module
+  # "cluster" -- which passes it on three times, because the upstream EKS module
+  # creates three roles of its own (the cluster role, the Auto Mode node role,
+  # and one per managed node group).
   #
-  #   module "secrets"         -> ${var.name}-secrets-operator
-  #   module "merchant_assets" -> ${var.name}-assets-reader
-  #   module "cluster"         -> the upstream EKS module's cluster and node roles
-  #                               (iam_role_permissions_boundary upstream)
-  #
-  # Each needs a `permissions_boundary_arn` input wired to that output. Until
-  # then the stack fails closed at CreateRole rather than creating unbounded
-  # roles, which is the direction to fail in: an unbounded role in this account
-  # is the whole escalation chain in modules/cicd-identity/main.tf.
+  # Required rather than optional-with-a-null-default in all three, on purpose.
+  # An optional input would turn a plan-time missing argument into an
+  # AccessDenied part-way through an apply, and a half-built account is a worse
+  # outcome than a refused plan.
 }
 
 module "edge" {
@@ -372,4 +393,24 @@ module "gitops" {
   # ArgoCD and the admission controllers run on the platform pool, so they have
   # to tolerate its taint.
   platform_taint = local.platform_pool_taint
+
+  # Signature enforcement is OFF, and this is the module's bootstrap step 1
+  # rather than a default nobody chose -- the variable is true by default
+  # precisely so that turning it off has to be typed out here by someone who
+  # means it (tf/modules/gitops/variables.tf says so, at length).
+  #
+  # It is off because the other half of the boundary is not loadable yet:
+  # var.gpg_public_keys needs armoured key material that is not in this
+  # repository, and an AppProject requiring a key the server does not have
+  # refuses to sync every Application in the project -- including the root
+  # Application that manages the project. A fix committed to Git could then not
+  # reach the cluster, and the field resolution is to delete signatureKeys from
+  # the live object, which removes the boundary for good and leaves no diff
+  # anywhere.
+  #
+  # So the two halves are kept deliberately consistent: this is false, and
+  # projects.signatureKeys in charts/platform/values.yaml is an empty list.
+  # Turning enforcement on is one change that moves both together, and the
+  # ordering is in tf/modules/gitops/README.md.
+  require_signed_revisions = false
 }
