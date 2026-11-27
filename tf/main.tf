@@ -183,6 +183,65 @@ module "guardrails" {
   daily_budget_usd = { prod = 250, staging = 60 }[local.env]
 }
 
+module "detection" {
+  source = "./modules/detection"
+
+  # IAM and STS report in us-east-1 whatever region the rest of this stack runs
+  # in, so the module needs a second provider configuration. See providers.tf.
+  providers = {
+    aws               = aws
+    aws.global_events = aws.us_east_1
+  }
+
+  name = local.name
+
+  # Both created by the bootstrap stack: the trail must not be able to write to
+  # or erase its own evidence, which means the bucket cannot belong to the stack
+  # the trail is watching. Composed, not read -- see the locals above.
+  evidence_bucket_name = local.evidence_bucket_name
+  evidence_key_alias   = "alias/${local.prefix}-cloudtrail"
+
+  # On in both environments. Staging is where unreviewed code lands first, and
+  # an audit trail that exists only where nothing unexpected happens is an
+  # audit trail of the wrong account.
+  object_level_s3_events = true
+
+  # Priced by what they watch, so this is the one genuinely per-environment
+  # decision here. Production gets everything. Staging keeps the two that see
+  # the control plane and the cluster's own API calls, and drops the two that
+  # bill per node-hour and per GB scanned -- a compromise of staging is meant to
+  # be discovered by the same findings that would appear in production, and the
+  # cost of discovering it a few hours later there is acceptable where it is not
+  # in a checkout path.
+  detector_protections = {
+    prod = {
+      object_access    = true
+      cluster_audit    = true
+      volume_malware   = true
+      node_runtime     = true
+      function_network = true
+    }
+
+    staging = {
+      object_access    = true
+      cluster_audit    = true
+      volume_malware   = false
+      node_runtime     = false
+      function_network = true
+    }
+  }[local.env]
+
+  alerts_kms_key_arn = module.guardrails.alerts_kms_key_arn
+
+  # PLACEHOLDER. Empty would mean every rule below fires into a topic nobody is
+  # subscribed to, which is a recorded bypass rather than a noticed one.
+  alert_email_addresses = ["platform-oncall@zenith-ai.example"] # PLACEHOLDER
+
+  # The two identities and the one parameter whose use is an event in itself.
+  break_glass_role_arn    = local.break_glass_role_arn
+  guarded_parameter_names = [module.guardrails.deploy_toggle_parameter_name]
+}
+
 module "secrets" {
   source = "./modules/secrets"
 

@@ -46,9 +46,85 @@ resource "terraform_data" "env_lock" {
 # Cost brake
 # ---------------------------------------------------------------------------
 
+# The key both alert topics are encrypted with -- this one and the security
+# topic in modules/detection.
+#
+# It exists because `alias/aws/sns` does not work for this, in a way that fails
+# silently and therefore deserves the dollar a month it costs to avoid. Server-
+# side encryption on an SNS topic requires the *publisher* to hold
+# kms:GenerateDataKey* and kms:Decrypt on the key. For an AWS service publisher
+# -- Budgets here, EventBridge in modules/detection -- that permission can only
+# come from the key policy, and the policy of an AWS managed key cannot be
+# edited. So a topic encrypted with alias/aws/sns accepts publishes from IAM
+# principals and rejects them from services: the cost brake's notifications
+# never arrive, nothing errors during apply, and the topic looks encrypted and
+# correctly configured in the console.
+#
+# A customer-managed key in this module rather than one per topic because a key
+# is priced per key, the two topics have the same threat model, and the
+# alternative is paying twice to encrypt the same class of message.
+resource "aws_kms_key" "alerts" {
+  description             = "Encryption for this account's alert topics"
+  enable_key_rotation     = true
+  rotation_period_in_days = 365
+  deletion_window_in_days = 30
+  policy                  = data.aws_iam_policy_document.alerts_key.json
+  tags                    = local.tags
+}
+
+resource "aws_kms_alias" "alerts" {
+  name          = "alias/${var.name}-alerts"
+  target_key_id = aws_kms_key.alerts.key_id
+}
+
+data "aws_iam_policy_document" "alerts_key" {
+  statement {
+    sid    = "AllowAccountAdministration"
+    effect = "Allow"
+
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"]
+    }
+
+    actions   = ["kms:*"]
+    resources = ["*"]
+  }
+
+  # The two services that publish to the topics this key protects. Scoped by
+  # source account, because a key policy naming a service principal with no
+  # condition is usable by that service on behalf of any account.
+  statement {
+    sid    = "AllowAlertPublishersToEncrypt"
+    effect = "Allow"
+
+    principals {
+      type = "Service"
+
+      identifiers = [
+        "budgets.amazonaws.com",
+        "events.amazonaws.com",
+      ]
+    }
+
+    actions = [
+      "kms:GenerateDataKey*",
+      "kms:Decrypt",
+    ]
+
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+}
+
 resource "aws_sns_topic" "alerts" {
   name              = "${var.name}-cost-alerts"
-  kms_master_key_id = "alias/aws/sns"
+  kms_master_key_id = aws_kms_key.alerts.arn
   tags              = local.tags
 }
 

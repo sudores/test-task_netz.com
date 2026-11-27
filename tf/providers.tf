@@ -23,9 +23,9 @@ data "aws_caller_identity" "current" {
 }
 
 # The default instance. Every module inherits it implicitly, which is what makes
-# the alias above safe: aliased providers are not inherited by child modules, so
-# keeping the identity reads in the root means no module is ever passed a
-# provider explicitly.
+# the identity alias above safe: aliased providers are not inherited by child
+# modules, so keeping the identity reads in the root means no module has to be
+# passed a provider in order to know who it is.
 provider "aws" {
   default_tags {
     # Written here rather than hoisted into a local, because this is the only
@@ -40,6 +40,32 @@ provider "aws" {
     # the account on every deploy -- a plan full of noise, which trains people
     # to skim plans. Provenance belongs on the artifact (cosign attestations),
     # not on the VPC.
+    tags = {
+      Project     = local.prefix
+      Environment = local.env
+      ManagedBy   = "terraform"
+    }
+  }
+}
+
+# The one place this stack pins a region in configuration rather than taking it
+# from the environment, and it is not a choice: IAM, STS and Organizations are
+# global services whose CloudTrail events are delivered to EventBridge in
+# us-east-1 and nowhere else. An alarm on CreateRole or on AssumeRole against
+# the break-glass role has to be created there or it never fires -- it deploys
+# cleanly, matches nothing, and reports no error, which is the worst way for a
+# detective control to be wrong.
+#
+# This is the only provider configuration passed explicitly to a module
+# (modules/detection, which declares it as a configuration_alias). Everything
+# else still inherits the default instance.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+
+  # Repeated rather than shared, because default_tags cannot be: they are part
+  # of a provider configuration and there is no inheritance between instances.
+  default_tags {
     tags = {
       Project     = local.prefix
       Environment = local.env
