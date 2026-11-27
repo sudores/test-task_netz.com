@@ -1,0 +1,243 @@
+# ---------------------------------------------------------------------------
+# Zenith checkout platform -- the whole stack, wired in one place.
+#
+# One stack serves every environment. It is re-initialised against a different
+# backend file per environment (see envs/), and the environment itself is never
+# passed in: it is derived from the credentials the run is using, by looking the
+# authenticated account up in the map below. Backend configuration accepts no
+# interpolation and is invisible to the configuration, so the environment has
+# to arrive by some other channel -- and every other channel (a variable, a
+# workspace name, a marker file) is an assertion *about* the environment that
+# can be wrong, where credentials cannot be.
+#
+# There are no root variables and no .tfvars anywhere: an input that can vary
+# per run is an input that can differ between what was reviewed and what was
+# applied. What is left here is only what the root legitimately owns -- which
+# account is which, what this platform is called, and which module feeds which.
+# Everything else is a module default or a per-environment value at the call
+# site that needs it.
+# ---------------------------------------------------------------------------
+
+locals {
+  prefix = "zenith"
+
+  # PLACEHOLDER account ids. This map is the environment channel, so it is also
+  # a security boundary: an account that is not listed here cannot be planned
+  # against, because the lookup fails and the run stops before anything is read.
+  accounts = {
+    "200000000002" = "prod"
+    "300000000003" = "staging"
+  }
+
+  # PLACEHOLDER. Holds Terraform state for every environment; see tf/s3_state.
+  state_account = "100000000001"
+
+  env  = local.accounts[data.aws_caller_identity.current.account_id]
+  name = "${local.prefix}-${local.env}"
+
+  # The platform pool's taint. Declared here, not in either module, because it
+  # is a contract between two of them: the cluster applies it, ArgoCD and the
+  # admission controllers tolerate it. A literal duplicated in both modules is
+  # a literal that eventually disagrees with itself.
+  platform_pool_taint = {
+    key    = "zenith.ai/pool"
+    value  = "platform"
+    effect = "NO_SCHEDULE"
+  }
+
+  # PLACEHOLDER zone. Kept next to the hostnames built from it.
+  cloudflare = {
+    zone_id     = "cf11111111111111111111111111111111"
+    root_domain = "zenith-ai.example"
+  }
+
+  fqdn = {
+    prod    = "api.${local.cloudflare.root_domain}"
+    staging = "api.staging.${local.cloudflare.root_domain}"
+  }[local.env]
+
+  # Merchant domains served through Cloudflare for SaaS. One, stubbed, per the
+  # brief -- and only in production: issuing certificates for a merchant's real
+  # domain from staging would fight production for the same hostname.
+  merchants = {
+    prod    = ["merchant-one.example"] # PLACEHOLDER
+    staging = []
+  }[local.env]
+}
+
+module "network" {
+  source = "./modules/network"
+
+  name     = local.name
+  vpc_cidr = { prod = "10.20.0.0/16", staging = "10.30.0.0/16" }[local.env]
+
+  # One NAT gateway for the whole VPC, in production too. The saving is real
+  # (roughly 90 USD a month at three zones, before cross-AZ data charges) and
+  # the exposure is narrower than it first looks: nothing in the serving path
+  # egresses through NAT. Inbound traffic arrives at a multi-zone ALB, and pods
+  # reach S3 and ECR through VPC endpoints. Losing the NAT zone degrades new
+  # pod starts and third-party callouts, not requests already being served.
+  # Revisit when an outbound dependency becomes load-bearing for checkout.
+  # Make it false in prod, and true in stage
+  single_nat_gateway = !(local.env == "prod")
+
+  flow_logs = local.env == "prod"
+
+  # Production pulls images on every rollout across three zones, and that
+  # traffic would otherwise be NAT gateway data processing. In staging the
+  # endpoints would cost more than the traffic they save. Costed in
+  # COST_NOTES.md.
+  private_registry_endpoints = local.env == "prod"
+}
+
+module "cluster" {
+  source = "./modules/cluster"
+
+  name = local.name
+
+  # 1.35 is in standard support until 2027-03-27. 1.34 leaves standard support
+  # on 2026-12-02, which would put a new cluster onto extended support -- and
+  # its higher control-plane rate -- within days of being built.
+  kubernetes_version = "1.35"
+
+  vpc_id     = module.network.vpc_id
+  subnet_ids = module.network.private_subnet_ids
+
+  # m6i.large (2 vCPU / 8 GiB) on demand, one per zone in production: this pool
+  # runs the controllers that reconcile and admit everything else, so losing a
+  # zone must leave a quorum for ArgoCD's Redis and the admission webhooks, and
+  # it must not be interrupted to save money. t3.large burstable in staging,
+  # where those controllers idle most of the day.
+  #
+  # Everything else about the group -- Bottlerocket, encrypted gp3, IMDSv2,
+  # SSM, auto-repair -- is a module default, so what appears here is only what
+  # is genuinely specific to this platform.
+  node_groups = {
+    platform = {
+      instance_types = { prod = ["m6i.large"], staging = ["t3.large"] }[local.env]
+      min_size       = { prod = 3, staging = 1 }[local.env]
+      max_size       = { prod = 6, staging = 3 }[local.env]
+      desired_size   = { prod = 3, staging = 1 }[local.env]
+      disk_size      = { prod = 50, staging = 30 }[local.env]
+
+      labels = { (local.platform_pool_taint.key) = local.platform_pool_taint.value }
+      taints = { platform = local.platform_pool_taint }
+    }
+  }
+
+  # The pipeline's own role, and nothing else. Humans reach the cluster through
+  # a break-glass role granted out of band, not from here.
+  admin_principal_arns = [module.cicd_identity.terraform_exec_role_arn]
+}
+
+module "registry" {
+  source = "./modules/registry"
+
+  # The namespace, not local.name: the repository path must be identical in both
+  # accounts, or an image reference changes when it is promoted.
+  name = local.prefix
+
+  # Deep enough to roll back past a bad week, not a bad hour.
+  keep_last_images = { prod = 100, staging = 30 }[local.env]
+}
+
+module "guardrails" {
+  source = "./modules/guardrails"
+
+  name = local.name
+
+  # The derived environment, written into state behind a tripwire so that state
+  # restored or copied from another environment cannot be planned here.
+  env = local.env
+
+  # A daily budget, not a monthly one: a monthly budget tells you about a
+  # runaway on the 28th.
+  daily_budget_usd = { prod = 250, staging = 60 }[local.env]
+}
+
+module "secrets" {
+  source = "./modules/secrets"
+
+  name              = local.name
+  oidc_provider_arn = module.cluster.oidc_provider_arn
+
+  # A deleted staging secret should be recreated, not recovered.
+  recovery_window_days = { prod = 30, staging = 7 }[local.env]
+}
+
+# The brief's modules/assets, repaired and extended. Named for what it holds:
+# merchant assets, served through the edge and read by the checkout service.
+module "merchant_assets" {
+  source = "./modules/assets"
+
+  name              = local.name
+  oidc_provider_arn = module.cluster.oidc_provider_arn
+
+  noncurrent_version_retention_days = { prod = 90, staging = 14 }[local.env]
+  access_log_bucket                 = module.guardrails.log_bucket_name
+}
+
+module "cicd_identity" {
+  source = "./modules/cicd-identity"
+
+  name = local.name
+
+  # The GitHub Environment this environment's roles are bound to. Pinning the
+  # OIDC sub claim to it makes the approval gate an IAM boundary rather than a
+  # setting in a web UI.
+  env = local.env
+
+  state_account_id            = local.state_account
+  registry_arn                = module.registry.repository_arn
+  deploy_toggle_parameter_arn = module.guardrails.deploy_toggle_parameter_arn
+}
+
+module "edge" {
+  source = "./modules/edge"
+
+  zone_id = local.cloudflare.zone_id
+  fqdn    = local.fqdn
+
+  # No WAF in staging, per the brief. The risk is written up in SECURITY.md:
+  # staging's origin is then protected only by TLS, the ingress and IAM, and
+  # staging is exactly where unreviewed code lands first.
+  waf_enabled = local.env == "prod"
+
+  rate_limit = {
+    prod    = { requests_per_period = 300, period = 60 }
+    staging = null
+  }[local.env]
+
+  merchant_hostnames = [for domain in local.merchants : "checkout.${domain}"]
+}
+
+locals {
+  # Values the platform chart needs that are specific to this account, kept next
+  # to the module that consumes them. They are passed at install rather than
+  # committed to Git because an ARN containing an account id has no business
+  # being in a public repository, and because the same chart serves both
+  # accounts.
+  chart_values = {
+    secretsOperatorRoleArn = module.secrets.operator_role_arn
+    assetsReaderRoleArn    = module.merchant_assets.reader_role_arn
+    registryUrl            = module.registry.repository_url
+    appFqdn                = local.fqdn
+  }
+}
+
+module "gitops" {
+  source = "./modules/gitops"
+
+  env           = local.env
+  global_values = local.chart_values
+
+  # Redundant controller, repo server, applicationset controller and a
+  # three-node Redis in production -- affordable because the platform pool
+  # already runs three nodes. One replica in staging: if ArgoCD is briefly
+  # unavailable there, nothing is serving traffic, a sync just waits.
+  high_availability = local.env == "prod"
+
+  # ArgoCD and the admission controllers run on the platform pool, so they have
+  # to tolerate its taint.
+  platform_taint = local.platform_pool_taint
+}
