@@ -1,0 +1,26 @@
+# Who may author a commit in this repository.
+#
+# Read by .github/workflows/commit-signatures.yml. One GitHub login per line;
+# everything after # is a comment.
+#
+# This is an allow-list of *accounts*, not of keys, and the distinction is worth
+# being honest about. GitHub's API reports whether a commit's signature is valid
+# against a key it knows belongs to the committing account -- so this check
+# answers "signed by a key this account registered", and the account list below
+# answers "and that account is allowed to commit here". The key material itself
+# is GitHub's to vouch for.
+#
+# The independent check happens in the cluster: the ArgoCD AppProject verifies
+# commit signatures against its own GPG key database
+# (charts/platform/values.yaml, project.signatureKeys), which does not trust
+# GitHub. Two checks, two trust roots, and a compromise of either one alone
+# does not get a commit deployed.
+
+# The pipeline. Commits are created through the GitHub Contents API, so they are
+# signed with GitHub's web-flow key and this account is the committer.
+github-actions[bot]
+
+# Humans. PLACEHOLDER -- replace with the real platform team logins. An empty
+# list here would be a repository nobody can commit to, which is why the check
+# fails loudly if this file has no entries rather than defaulting to permissive.
+platform-admin

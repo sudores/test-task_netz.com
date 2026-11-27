@@ -1,0 +1,142 @@
+# ---------------------------------------------------------------------------
+# Every commit must be signed, by an account allowed to commit here.
+#
+# This is its own workflow, on `pull_request_target`, for one reason: a check
+# that a pull request can edit is a check a pull request can disable. Workflows
+# triggered by `pull_request` run from the *head* branch, so a pull request that
+# deletes the signature job passes its own signature job. `pull_request_target`
+# runs the definition on the **base** branch, so this file is always the version
+# that was reviewed and merged -- whatever the pull request does to its copy.
+#
+# `pull_request_target` is also the trigger with the worst reputation in GitHub
+# Actions, and deservedly: it runs with a token that has write access to the
+# repository in the context of untrusted code. The documented way to misuse it
+# is to check out the pull request's head and run something from it. This
+# workflow therefore:
+#
+#   * never checks out any code at all -- not the base, not the head;
+#   * requests read-only permissions, so the dangerous half of the trigger is
+#     not even available to it;
+#   * reads nothing but the commit list from the API.
+#
+# There is nothing here for a malicious pull request to execute.
+#
+# Making it un-bypassable also needs the other half, which is not in this file:
+# a repository ruleset requiring this check on main, with the "require signed
+# commits" rule enabled as a second, independent gate, and CODEOWNERS on
+# .github/** so changing any of it needs a platform review. See
+# .github/rulesets/.
+# ---------------------------------------------------------------------------
+
+name: commit signatures
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+concurrency:
+  group: signatures-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+
+permissions: {}
+
+jobs:
+  verify:
+    # This name is the status-check context a ruleset requires by string, so
+    # changing it silently un-requires the check. See .github/rulesets/README.md.
+    name: signed by an allowed account
+    runs-on: ubuntu-24.04
+
+    # Read-only, deliberately. With `pull_request_target` the default would be a
+    # write token, and this job has no reason to want one.
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      # No checkout. The allow-list is read from the base branch through the
+      # API, so even the file this check consults is the reviewed version rather
+      # than whatever the pull request contains.
+      - name: verify every commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # The allow-list, from the base branch of this repository.
+          gh api "repos/${GITHUB_REPOSITORY}/contents/.github/allowed-signers?ref=${GITHUB_BASE_REF:-main}" \
+            --jq '.content' | base64 -d \
+            | sed 's/#.*//' \
+            | grep -v '^[[:space:]]*$' \
+            | tr -d ' \t' > allowed.txt
+
+          if [ ! -s allowed.txt ]; then
+            echo "::error::.github/allowed-signers is empty or unreadable."
+            echo "Failing closed: an empty allow-list must not mean 'anyone'."
+            exit 1
+          fi
+
+          echo "allowed committers:"
+          sed 's/^/  /' allowed.txt
+
+          # The commits under review. For a pull request that is its commit
+          # list; for a push to main it is the range that was just pushed.
+          if [ "${EVENT}" = "pull_request_target" ]; then
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR}/commits" > commits.json
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_SHA}...${HEAD_SHA}" --jq '.commits' > commits.json
+          fi
+
+          count="$(jq 'length' commits.json)"
+          if [ "${count}" -eq 0 ]; then
+            echo "no commits to verify"
+            exit 0
+          fi
+
+          failed=0
+          for i in $(seq 0 $((count - 1))); do
+            sha="$(jq -r ".[${i}].sha" commits.json)"
+            verified="$(jq -r ".[${i}].commit.verification.verified" commits.json)"
+            reason="$(jq -r ".[${i}].commit.verification.reason" commits.json)"
+            # .author is the GitHub account the commit is attributed to; it is
+            # null for a commit whose email matches no account, which is itself
+            # a reason to reject.
+            login="$(jq -r ".[${i}].author.login // \"\"" commits.json)"
+
+            if [ "${verified}" != "true" ]; then
+              echo "::error::${sha} is not signed (${reason})"
+              failed=1
+              continue
+            fi
+
+            if [ -z "${login}" ]; then
+              echo "::error::${sha} is signed but attributed to no GitHub account"
+              failed=1
+              continue
+            fi
+
+            if ! grep -qxF "${login}" allowed.txt; then
+              echo "::error::${sha} is signed by ${login}, which is not in .github/allowed-signers"
+              failed=1
+              continue
+            fi
+
+            echo "ok ${sha} ${login} (${reason})"
+          done
+
+          if [ "${failed}" -ne 0 ]; then
+            echo
+            echo "Unsigned or unrecognised commits cannot be deployed: the ArgoCD AppProject"
+            echo "verifies signatures independently, so an unsigned commit that reached main"
+            echo "would stop the platform syncing rather than ship. Sign and force-push, or"
+            echo "rebase the offending commits away."
+            exit 1
+          fi
+
+          echo "all ${count} commit(s) signed by allowed accounts"
