@@ -463,6 +463,72 @@ jobs:
             echo "${environment}: $(grep -c '^kind:' "${RUNNER_TEMP}/rendered/${environment}.yaml") objects"
           done
 
+      # The platform's own kustomizations, which nothing rendered before.
+      #
+      # That mattered most for the SLO rules: check-yaml.py parses
+      # slo-rules.yaml as YAML, so a duplicate key is caught -- but nothing in
+      # this repository had any opinion about the PromQL inside it. The
+      # expressions are the SLI, the alerts and the canary's thresholds, and
+      # they were the least-checked text in the tree.
+      - name: render the platform kustomizations
+        run: |
+          set -euo pipefail
+          for dir in namespaces ratify observability; do
+            kubectl kustomize "gitops/platform/${dir}" \
+              > "${RUNNER_TEMP}/rendered/platform-${dir}.yaml"
+            echo "${dir}: $(grep -c '^kind:' "${RUNNER_TEMP}/rendered/platform-${dir}.yaml") objects"
+          done
+
+      # A VMRule's .spec is a Prometheus rule file, so promtool can read it
+      # directly once it is lifted out. This is the gate that would have caught
+      # an SLI dividing by the wrong denominator, offline, with no cluster.
+      #
+      # `check rules` is the syntax and type pass. `test rules` -- the one that
+      # would catch a *wrong* expression rather than an invalid one -- needs
+      # unit-test files with a synthetic series feed, which do not exist yet;
+      # the register says so rather than this step implying otherwise.
+      # promtool from the Prometheus release, verified against the checksum the
+      # project publishes beside it -- the same pattern as crane in
+      # .github/actions/ecr-session, and for the same reason: a tool that
+      # decides whether a pull request merges is a supply-chain dependency.
+      #
+      # VictoriaMetrics evaluates MetricsQL, a superset of PromQL, so promtool
+      # is the strict reader of the two. That asymmetry is the right way round
+      # for a gate: an expression promtool rejects would not have been portable
+      # anyway. It does mean a genuinely MetricsQL-only function would fail
+      # here, and none of these rules uses one.
+      - name: install promtool
+        env:
+          PROMETHEUS_VERSION: 3.16.0
+          PROMETHEUS_SHA256: 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+        run: |
+          set -euo pipefail
+          archive="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          curl --silent --show-error --fail --location --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${archive}"
+          echo "${PROMETHEUS_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict -
+          tar --extract --gzip --file "${RUNNER_TEMP}/${archive}" --directory "${RUNNER_TEMP}" \
+            --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+          "${RUNNER_TEMP}/promtool" --version
+
+      - name: promtool check the SLO rules
+        run: |
+          set -euo pipefail
+          python3 - "${RUNNER_TEMP}/rendered/platform-observability.yaml" \
+                    "${RUNNER_TEMP}/rules.yaml" <<'PY'
+          import sys, yaml
+          src, dst = sys.argv[1], sys.argv[2]
+          groups = []
+          for doc in yaml.safe_load_all(open(src)):
+              if doc and doc.get("kind") == "VMRule":
+                  groups.extend(doc["spec"].get("groups", []))
+          if not groups:
+              sys.exit("no VMRule groups found -- the render or the selector is wrong")
+          yaml.safe_dump({"groups": groups}, open(dst, "w"), sort_keys=False)
+          print(f"lifted {len(groups)} group(s)")
+          PY
+          "${RUNNER_TEMP}/promtool" check rules "${RUNNER_TEMP}/rules.yaml"
+
       # Everything rendered, scanned as Kubernetes manifests. Scanning the
       # chart source would scan Go templates; scanning the render scans what
       # the cluster is actually asked to run.

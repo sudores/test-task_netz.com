@@ -93,8 +93,21 @@ generatorOptions:
 labels:
   - includeSelectors: false
     pairs:
-      # Required by the Gatekeeper constraint in policy/, and the label every
-      # dashboard and alert groups by.
+      # Required by the Gatekeeper constraint in policy/, which matches
+      # argoproj.io/Rollout rather than Pod -- see policy/constraints.
+      #
+      # It is NOT a label any dashboard or alert groups by, and an earlier
+      # version of this comment claiming so was wrong twice over. First,
+      # `includeSelectors: false` with no `includeTemplates` means kustomize
+      # puts this on the Rollout's own metadata and not on its pod template:
+      # kustomize's label transformer has no FieldSpec for a Rollout's template,
+      # the same gap as the generated-ConfigMap reference this directory's
+      # kustomizeconfig/ already works around. Second, even on the pods it
+      # could not reach a metric, because the VMServiceScrape copies only
+      # rollouts-pod-template-hash through podTargetLabels.
+      #
+      # Environment is distinguished by cluster here, not by label: each
+      # environment is a separate AWS account with its own VictoriaMetrics.
       zenith.ai/environment: prod
 
 patches:

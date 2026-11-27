@@ -35,32 +35,54 @@ spec:
     - name: checkout.sli
       interval: 30s
       rules:
+        # All traffic the pods see, probes and scrapes included. Useful as a
+        # liveness signal for the scrape itself (CheckoutMetricsMissing below),
+        # and deliberately NOT the denominator of any ratio -- see the next rule.
         - record: checkout:request_rate5m
           expr: sum(rate(http_requests_total{namespace="checkout"}[5m]))
 
+        # The business route on its own, which is the one that can reach zero.
+        #
+        # This exists because the ratios below used to divide by *all* namespace
+        # traffic. The kubelet's liveness and readiness probes, the ALB health
+        # check and the metrics scrape together produce a permanent floor of a
+        # few requests per second of guaranteed 2xx, from inside the cluster --
+        # so a total failure of POST /api/checkout read as roughly 25% rather
+        # than 100%, and burned the month's budget about four times slower than
+        # it should have.
+        #
+        # Worse, and the reason this rule is recorded rather than only inlined:
+        # if the edge or the ALB stops delivering merchant traffic altogether,
+        # the probes and the scrape carry on regardless. Every ratio goes to
+        # zero, absent() stays false, and nothing fires while checkout is
+        # completely unreachable from the internet. Recording the business rate
+        # separately is what makes that state expressible at all.
+        - record: checkout:business_rate5m
+          expr: sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout"}[5m]))
+
         - record: checkout:error_ratio5m
           expr: |
-            sum(rate(http_requests_total{namespace="checkout",status="5xx"}[5m]))
+            sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout",status="5xx"}[5m]))
               /
-            clamp_min(sum(rate(http_requests_total{namespace="checkout"}[5m])), 1e-9)
+            clamp_min(sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout"}[5m])), 1e-9)
 
         - record: checkout:error_ratio30m
           expr: |
-            sum(rate(http_requests_total{namespace="checkout",status="5xx"}[30m]))
+            sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout",status="5xx"}[30m]))
               /
-            clamp_min(sum(rate(http_requests_total{namespace="checkout"}[30m])), 1e-9)
+            clamp_min(sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout"}[30m])), 1e-9)
 
         - record: checkout:error_ratio1h
           expr: |
-            sum(rate(http_requests_total{namespace="checkout",status="5xx"}[1h]))
+            sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout",status="5xx"}[1h]))
               /
-            clamp_min(sum(rate(http_requests_total{namespace="checkout"}[1h])), 1e-9)
+            clamp_min(sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout"}[1h])), 1e-9)
 
         - record: checkout:error_ratio6h
           expr: |
-            sum(rate(http_requests_total{namespace="checkout",status="5xx"}[6h]))
+            sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout",status="5xx"}[6h]))
               /
-            clamp_min(sum(rate(http_requests_total{namespace="checkout"}[6h])), 1e-9)
+            clamp_min(sum(rate(http_requests_total{namespace="checkout",route="POST /api/checkout"}[6h])), 1e-9)
 
         # clamp_min on every denominator, because a quiet minute divides by zero
         # and the result is NaN -- which compares false against every threshold.
@@ -107,6 +129,8 @@ spec:
             checkout:error_ratio1h > (14.4 * 0.001)
               and
             checkout:error_ratio5m > (14.4 * 0.001)
+              and
+            checkout:business_rate5m > 0.05
           for: 2m
           labels:
             severity: page
@@ -124,6 +148,8 @@ spec:
             checkout:error_ratio6h > (6 * 0.001)
               and
             checkout:error_ratio30m > (6 * 0.001)
+              and
+            checkout:business_rate5m > 0.05
           for: 15m
           labels:
             severity: ticket
@@ -146,7 +172,10 @@ spec:
         # construction, which they would not if one lived in a workflow and the
         # other in somebody's head.
         - alert: CheckoutErrorRateHigh
-          expr: checkout:error_ratio5m > 0.02
+          expr: |
+            checkout:error_ratio5m > 0.02
+              and
+            checkout:business_rate5m > 0.05
           for: 5m
           labels:
             severity: page
@@ -191,6 +220,46 @@ spec:
             description: >-
               The checkout SLIs have stopped reporting. Until this is fixed, every other
               checkout alert is silent for the wrong reason.
+            runbook: ON-CALL.md#first-fifteen-minutes
+
+        # The failure every ratio in this file is blind to by construction.
+        #
+        # A ratio needs a denominator, so "nobody is reaching us" is invisible
+        # to all of them: if Cloudflare or the ALB stops delivering merchant
+        # traffic, the kubelet keeps probing and vmagent keeps scraping from
+        # inside the cluster. request_rate5m stays healthy, every error ratio
+        # is a clean zero, the P95 goes NaN, absent() is false -- and checkout
+        # is completely unreachable from the internet with nothing firing.
+        #
+        # Expressed as business traffic absent *while the pods are reporting*,
+        # which is what separates an edge outage from a dead scrape. The latter
+        # is CheckoutMetricsMissing above, and the two must not both page for
+        # one cause: this one requires request_rate5m to be present, so a dead
+        # scrape fires exactly one alert rather than two.
+        #
+        # 15m, not 5m, because a genuinely quiet period at 03:00 for a single
+        # merchant tier is not an incident. That is also the honest limitation:
+        # the threshold is a guess at this platform's floor and should be set
+        # from a fortnight of real traffic. Until then it is deliberately
+        # permissive, and the synthetic probe in the register is the control
+        # that would not need a threshold at all.
+        - alert: CheckoutNoBusinessTraffic
+          expr: |
+            checkout:business_rate5m < 0.01
+              and
+            present_over_time(checkout:request_rate5m[5m])
+          for: 15m
+          labels:
+            severity: page
+            slo: availability
+          annotations:
+            summary: Checkout is serving no business traffic while its pods are healthy
+            description: >-
+              POST /api/checkout has had effectively no requests for fifteen minutes while
+              the pods are still reporting metrics. That pattern is an edge or load
+              balancer problem, not an application one: probes and scrapes originate
+              inside the cluster and keep every other SLI looking perfect. Check
+              Cloudflare, the ALB target group health and DNS before looking at the pods.
             runbook: ON-CALL.md#first-fifteen-minutes
 
         # --- Canary-specific -------------------------------------------------

@@ -104,11 +104,22 @@ fi
 # Integer arithmetic throughout, because the only shell tool guaranteed to be
 # present for floating point is awk, and a gate should not depend on more than
 # it has to.
+#
+# The comparison is cross-multiplied rather than done on the percentage, and
+# that is the whole point of this block. `failed * 100 / total` floors, so the
+# gate used to be more permissive than the number it printed: at staging's ~150
+# probes, 4 failures floored to 2 and passed, which is 2.7% getting through a
+# 2% budget, and 5 failures floored to 3 to fail -- so the real threshold was
+# 3.3% there and about 3% in production. A gate whose effective limit depends
+# on the sample size is not the limit anybody agreed to, and this one shares
+# its number with an alert and an AnalysisTemplate by design.
+#
+# The percentage is still computed, for the log line only.
 error_percent=$(( failed * 100 / total ))
-echo "phase 2: ${failed}/${total} probes failed (${error_percent}%)"
+echo "phase 2: ${failed}/${total} probes failed (~${error_percent}%)"
 
-if [ "${error_percent}" -gt "${max_error_percent}" ]; then
-  echo "::error::error rate ${error_percent}% exceeds the ${max_error_percent}% budget over ${window}s"
+if [ $(( failed * 100 )) -gt $(( total * max_error_percent )) ]; then
+  echo "::error::error rate ${failed}/${total} exceeds the ${max_error_percent}% budget over ${window}s"
   exit 1
 fi
 

@@ -406,6 +406,53 @@ func discardLogger() *slog.Logger {
 // is cheaper and names the expectation in one place. Both exist on purpose: the
 // unit test says what the service intends, the scanner says what the network
 // actually sees.
+// A panicking handler must still produce a 5xx observation.
+//
+// Before the observation moved into a defer, a panic unwound past it: net/http
+// recovers at the connection level, so the request produced no counter, no
+// latency sample and no 5xx. Every SLO rule, the canary analysis and the
+// error-budget alerts were blind to the one failure an availability SLI must
+// never miss -- the one where the process broke.
+func TestPanicIsObservedAsA5xx(t *testing.T) {
+	app := &server{
+		log:     discardLogger(),
+		metrics: newMetrics(testDigest),
+		tenants: newTenancy(discardLogger()),
+	}
+	app.ready.Store(true)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /boom", func(http.ResponseWriter, *http.Request) {
+		panic("deliberate")
+	})
+
+	handler := app.instrument(mux)
+
+	// instrument recovers rather than re-panicking, so this call returns
+	// normally. That is the deliberate choice: letting the panic reach
+	// net/http drops the connection, and a client posting a payment then sees
+	// a transport error instead of a 500 it can decide what to do about -- and
+	// the ALB turns it into a 502 that carries no route label. The guard in
+	// the recorder is what stops a 500 being written over a response the
+	// handler had already begun.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom", nil))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("panicking handler wrote status %d, want %d", rec.Code, http.StatusInternalServerError)
+	}
+
+	metrics := httptest.NewRecorder()
+	admin := app.instrument(app.adminRoutes())
+	admin.ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+
+	body := metrics.Body.String()
+	want := `route="GET /boom",status="5xx"`
+	if !strings.Contains(body, want) {
+		t.Fatalf("panic produced no 5xx observation; wanted a series containing %s\ngot:\n%s", want, body)
+	}
+}
+
 func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 	_, public, admin := newTestServer(t)
 

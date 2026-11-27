@@ -35,6 +35,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -671,20 +672,51 @@ func (s *server) instrument(next http.Handler) http.Handler {
 		// wrong one.
 		h.Set("Cache-Control", "no-store")
 
+		// Observation runs in a defer, and that is load-bearing rather than
+		// stylistic. With a straight call after ServeHTTP, a panicking handler
+		// unwinds past the measurement entirely: net/http recovers at the
+		// connection level and closes it, so the request produced no counter,
+		// no latency sample and no 5xx. It was invisible to every SLO rule,
+		// to the canary analysis and to the error-budget alerts -- the only
+		// trace being a stack in a container log nothing aggregates and an
+		// ALB-generated 502 nothing scrapes. The one failure mode an
+		// availability SLI must never miss is the one where the process broke.
+		defer func() {
+			if v := recover(); v != nil {
+				// Write the status only if the handler had not already
+				// started the response; after a flush the header is gone and
+				// WriteHeader would be a no-op with a warning.
+				if !rec.wrote {
+					rec.WriteHeader(http.StatusInternalServerError)
+				}
+				// Recovered rather than re-panicked, deliberately. Letting
+				// it reach net/http drops the connection, so a client posting
+				// a payment sees a transport error rather than a 500 it can
+				// reason about, and the ALB turns it into a 502 that carries
+				// no route label. This is also the natural first Sentry
+				// capture point -- dashboards.md has where that boundary sits.
+				s.log.Error("handler panic",
+					"route", r.Pattern,
+					"panic", fmt.Sprint(v),
+					"stack", string(debug.Stack()),
+				)
+			}
+
+			elapsed := time.Since(start)
+
+			// r.Pattern, not r.URL.Path: the matched route is a bounded set,
+			// the path is not. Using the path here is the standard way to blow
+			// up a metrics backend with an unbounded label.
+			route := r.Pattern
+			if route == "" {
+				route = "unmatched"
+			}
+
+			status := fmt.Sprintf("%dxx", rec.status/100)
+			s.metrics.observe(route, status, elapsed.Seconds())
+		}()
+
 		next.ServeHTTP(rec, r)
-
-		elapsed := time.Since(start)
-
-		// r.Pattern, not r.URL.Path: the matched route is a bounded set, the
-		// path is not. Using the path here is the standard way to blow up a
-		// metrics backend with an unbounded label.
-		route := r.Pattern
-		if route == "" {
-			route = "unmatched"
-		}
-
-		status := fmt.Sprintf("%dxx", rec.status/100)
-		s.metrics.observe(route, status, elapsed.Seconds())
 
 		// The probes are quiet; everything else is logged once, structured.
 		if route != "GET /healthz" && route != "GET /readyz" && route != "GET /metrics" {
@@ -701,11 +733,28 @@ func (s *server) instrument(next http.Handler) http.Handler {
 type recorder struct {
 	http.ResponseWriter
 	status int
+	// Whether the response has been committed. Needed because the panic
+	// handler in instrument must not call WriteHeader after the handler has
+	// already started writing -- net/http would ignore it and log a warning,
+	// and the status recorded here would stop matching what the client got.
+	wrote bool
 }
 
 func (r *recorder) WriteHeader(code int) {
+	if r.wrote {
+		return
+	}
 	r.status = code
+	r.wrote = true
 	r.ResponseWriter.WriteHeader(code)
+}
+
+// Write marks the response committed too: a handler that writes a body without
+// calling WriteHeader gets an implicit 200, and the recorder has to agree with
+// net/http about that rather than reporting whatever it was initialised to.
+func (r *recorder) Write(b []byte) (int, error) {
+	r.wrote = true
+	return r.ResponseWriter.Write(b)
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
