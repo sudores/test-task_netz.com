@@ -1,0 +1,56 @@
+# Defaults and ceilings for the workload namespace.
+#
+# A LimitRange is not about tidiness. A pod with no CPU request is scheduled as
+# if it needs nothing and then competes with everything; a pod with no memory
+# limit can take a node down. The Gatekeeper constraint in policy/ requires
+# limits explicitly, and this is the belt to that braces: the constraint rejects
+# a manifest that forgot them, the LimitRange means anything that slips through
+# another path still gets sane values.
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: checkout
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      # A single container cannot claim a whole node. Sized above what the
+      # checkout service needs and well below an m6i.large, so a mistake in a
+      # manifest fails at admission rather than by starving its neighbours.
+      max:
+        cpu: "2"
+        memory: 4Gi
+      min:
+        cpu: 10m
+        memory: 32Mi
+---
+# A namespace-wide ceiling, which is the one that actually bounds a runaway: a
+# Rollout with a bad replica count, or a canary that never finishes and leaves
+# two full-size ReplicaSets running, stops here rather than in the bill.
+#
+# Sized for the canary case on purpose -- it must fit the stable set plus a
+# canary at 100%, or a perfectly normal rollout would be refused halfway
+# through, which is a far worse failure than the one this is guarding against.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: checkout
+  namespace: checkout
+spec:
+  hard:
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    limits.cpu: "16"
+    limits.memory: 32Gi
+    pods: "40"
+    # No LoadBalancer Services. Ingress goes through the one ALB the Ingress
+    # resource creates; a Service of type LoadBalancer in this namespace would
+    # be a second, unreviewed internet entry point with no WAF in front of it.
+    services.loadbalancers: "0"

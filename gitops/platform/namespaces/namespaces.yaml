@@ -1,0 +1,104 @@
+# Namespaces, created before anything that lives in one (sync wave -2).
+#
+# They are declared here rather than left to CreateNamespace=true because a
+# namespace created implicitly by a sync has no labels -- and the labels are the
+# point. Pod Security Admission is enforced per namespace, by label, so an
+# implicitly created namespace is an unenforced one.
+#
+# Every namespace gets `restricted` enforcement except the three that provably
+# cannot run under it, and each of those says why. That is the whole policy:
+# deny by default, exceptions named individually in a file a reviewer reads.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: checkout
+  labels:
+    app.kubernetes.io/part-of: zenith-platform
+    zenith.ai/layer: workload
+    # restricted: no privilege escalation, non-root, seccomp, dropped
+    # capabilities, no host namespaces. The checkout service is built to satisfy
+    # this (distroless, uid 65532), so enforcement costs nothing and would catch
+    # a future manifest that quietly needed more.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gatekeeper-system
+  labels:
+    app.kubernetes.io/part-of: zenith-platform
+    zenith.ai/layer: platform
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    # Gatekeeper's own webhook cannot admit Gatekeeper's own pods -- a chicken
+    # and egg that ends with an unrecoverable cluster. The chart's
+    # exemptNamespaces list (charts/platform/values.yaml) names this namespace
+    # for the same reason. PSA still applies, because PSA is the API server, not
+    # a webhook.
+    admission.gatekeeper.sh/ignore: no-self-managing
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ratify-system
+  labels:
+    app.kubernetes.io/part-of: zenith-platform
+    zenith.ai/layer: platform
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: external-secrets
+  labels:
+    app.kubernetes.io/part-of: zenith-platform
+    zenith.ai/layer: platform
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argo-rollouts
+  labels:
+    app.kubernetes.io/part-of: zenith-platform
+    zenith.ai/layer: platform
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: trivy-system
+  labels:
+    app.kubernetes.io/part-of: zenith-platform
+    zenith.ai/layer: platform
+    # baseline, not restricted: the operator creates scan Jobs that mount image
+    # layers, and those pods do not satisfy restricted. The narrower fix is a
+    # per-workload exemption; this is the honest version of where it stands
+    # today, written down rather than discovered when a scan silently stops.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    app.kubernetes.io/part-of: zenith-platform
+    zenith.ai/layer: platform
+    # baseline: the OTel collector DaemonSet reads container logs from the host
+    # filesystem, which restricted forbids. The alternative is shipping logs
+    # from each pod instead, which is worse for reasons set out in Q4 of the
+    # technical questions.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

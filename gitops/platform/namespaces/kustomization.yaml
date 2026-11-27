@@ -1,0 +1,9 @@
+# ArgoCD syncs this directory. A kustomization rather than loose manifests
+# because it makes the contents explicit: a stray YAML file dropped in here is
+# not deployed until it is listed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespaces.yaml
+  - limits.yaml
