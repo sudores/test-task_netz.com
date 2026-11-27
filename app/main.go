@@ -22,11 +22,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -178,23 +181,32 @@ func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 type metrics struct {
-	// Written once, in newMetrics, and never again. The digest is passed in
-	// rather than read from the package variable so that a test can run with a
-	// digest set: buildDigest is resolved at process start, which is why no
-	// unit test could ever see this label, and why a broken label could sit
-	// behind a green test suite.
-	digest string
-
-	mu      sync.Mutex
+	// Both are written once, in newMetrics, and never again, so the render path
+	// reads them without taking the lock. The digest is passed in rather than
+	// read from the package variable so that a test can run with a digest set:
+	// buildDigest is resolved at process start, which is why no unit test could
+	// ever see this label, and why a broken label could sit behind a green test
+	// suite.
+	digest  string
 	buckets []float64
-	counts  map[labels]uint64
-	hist    map[string][]uint64
-	sum     map[string]float64
+
+	mu     sync.Mutex
+	counts map[labels]uint64
+	hist   map[string][]uint64
+	sum    map[string]float64
 }
 
 type labels struct {
 	route  string
 	status string
+}
+
+// A copy of every series as of one instant, so the render can happen with no
+// lock held.
+type snapshot struct {
+	counts map[labels]uint64
+	hist   map[string][]uint64
+	sum    map[string]float64
 }
 
 func newMetrics(digest string) *metrics {
@@ -228,16 +240,43 @@ func (m *metrics) observe(route, status string, seconds float64) {
 	m.sum[route] += seconds
 }
 
-func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
+// snapshot copies the series under the lock. serve then renders without it.
+//
+// That split is the whole point: the render writes to a socket the client
+// controls, and a client that reads one byte at a time would otherwise hold the
+// mutex that every request handler takes in observe() -- turning a slow reader
+// of /metrics into added latency on checkout. At six routes the body fits in
+// the socket buffer and the write never blocks, so today this is insurance; the
+// cliff arrives with route growth, not traffic growth, and it arrives silently.
+func (m *metrics) snapshot() snapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	s := snapshot{
+		counts: make(map[labels]uint64, len(m.counts)),
+		hist:   make(map[string][]uint64, len(m.hist)),
+		sum:    make(map[string]float64, len(m.sum)),
+	}
 
+	maps.Copy(s.counts, m.counts)
+	maps.Copy(s.sum, m.sum)
+	for route, counts := range m.hist {
+		// Cloned, not aliased: the originals start being incremented again the
+		// moment this function returns.
+		s.hist[route] = slices.Clone(counts)
+	}
+
+	return s
+}
+
+func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
+	snap := m.snapshot()
 	digest := digestLabel(m.digest)
 
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+
 	fmt.Fprint(w, "# HELP http_requests_total Requests by route and status class.\n# TYPE http_requests_total counter\n")
-	for l, v := range m.counts {
+	for _, l := range sortedLabels(snap.counts) {
 		// The digest fragment goes *inside* the braces, which is what the %s
 		// between %q and the closing brace is doing. It used to be emitted
 		// after the brace: the line read
@@ -246,7 +285,7 @@ func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
 		// IMAGE_DIGEST is set -- that is, every cluster -- this counter did not
 		// exist. Nothing noticed, because the digest is unset in the unit tests
 		// and the DAST job only greps for the metric name.
-		fmt.Fprintf(w, "http_requests_total{route=%q,status=%q%s} %d\n", l.route, l.status, digest, v)
+		fmt.Fprintf(w, "http_requests_total{route=%q,status=%q%s} %d\n", l.route, l.status, digest, snap.counts[l])
 	}
 
 	// No digest label on the histogram, deliberately.
@@ -261,7 +300,8 @@ func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
 	// eleven series per route by a label that changes on every deploy, for no
 	// query that reads it.
 	fmt.Fprint(w, "# HELP http_request_duration_seconds Request duration by route.\n# TYPE http_request_duration_seconds histogram\n")
-	for route, counts := range m.hist {
+	for _, route := range slices.Sorted(maps.Keys(snap.hist)) {
+		counts := snap.hist[route]
 		var cumulative uint64
 		for i, b := range m.buckets {
 			cumulative += counts[i]
@@ -269,9 +309,26 @@ func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		cumulative += counts[len(counts)-1]
 		fmt.Fprintf(w, "http_request_duration_seconds_bucket{route=%q,le=\"+Inf\"} %d\n", route, cumulative)
-		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q} %g\n", route, m.sum[route])
+		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q} %g\n", route, snap.sum[route])
 		fmt.Fprintf(w, "http_request_duration_seconds_count{route=%q} %d\n", route, cumulative)
 	}
+}
+
+// Sorted, so two consecutive scrapes differ only where the numbers differ and a
+// failing test prints the same order every run. Map order would make both
+// unreadable, and it costs nothing at a cardinality bounded by the route table.
+func sortedLabels(counts map[labels]uint64) []labels {
+	out := make([]labels, 0, len(counts))
+	for l := range counts {
+		out = append(out, l)
+	}
+	slices.SortFunc(out, func(a, b labels) int {
+		if c := strings.Compare(a.route, b.route); c != 0 {
+			return c
+		}
+		return strings.Compare(a.status, b.status)
+	})
+	return out
 }
 
 // The build digest travels on the request counter as a label so an error rate
