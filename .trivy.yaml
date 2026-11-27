@@ -19,18 +19,50 @@ vulnerability:
 
 misconfiguration:
   terraform:
-    # Public modules are pinned by commit (docs/supply-chain-pins.md) and are
-    # not ours to fix. Scanning them turns this pipeline's pass/fail into a
-    # function of upstream's backlog, and the honest control for third-party
-    # IaC is the pin plus review at upgrade time -- not a gate that someone
-    # will eventually disable wholesale because it blocks every merge.
-    exclude-downloaded-modules: true
+    # false, and this is the single most consequential line in this file.
+    #
+    # It used to be true, with a defensible-sounding reason: public modules are
+    # pinned by commit, they are not ours to fix, and scanning them makes this
+    # pipeline's pass/fail a function of upstream's backlog. The problem is
+    # what that argument hides. The cluster's Kubernetes API endpoint is public
+    # to 0.0.0.0/0 -- the largest misconfiguration in this repository -- and it
+    # is not realised in tf/modules/cluster, it is realised inside the
+    # downloaded terraform-aws-eks module, from inputs our wrapper passes.
+    # Excluding downloaded modules excluded exactly one finding: that one.
+    #
+    # A scanner configured not to see the thing it exists to find is worse than
+    # no scanner, because it reports success. So this is false, and the noise
+    # is accepted rather than silently re-excluded:
+    #
+    #   * The gate is still HIGH and CRITICAL only, which is what keeps the
+    #     upstream volume survivable.
+    #   * A finding in third-party IaC that is genuinely accepted goes in
+    #     `.trivyignore` with the AVD id, a one-line reason and an expiry date,
+    #     where CODEOWNERS sees it and where it comes back when the expiry
+    #     passes. Per finding, in a diff, with a name attached -- which is the
+    #     opposite of a config switch that hides a whole category.
+    #   * If upstream findings ever do become unmanageable, the answer is to
+    #     vendor the module or raise the finding upstream, not to turn this
+    #     back on.
+    #
+    # Note what it takes for this to do anything: downloaded modules only exist
+    # on disk after `terraform init`. The repository-wide `trivy fs` pass in
+    # validate.yml's supply-chain job runs on a fresh checkout, where there are
+    # none -- so that pass covers first-party Terraform only. The pass that can
+    # see upstream is the one in the `iac` job, which runs after init.
+    exclude-downloaded-modules: false
 
 scan:
   skip-dirs:
-    # Provider binaries and module caches. Hundreds of megabytes of vendored
-    # upstream code, none of it an input to anything this repository builds.
-    - "**/.terraform"
+    # Provider binaries, not module source. The distinction matters: .terraform
+    # holds hundreds of megabytes of provider plugins that are compiled
+    # binaries and not scannable IaC, and it also holds .terraform/modules,
+    # which is the only place a downloaded module's Terraform ever exists. A
+    # blanket "**/.terraform" skipped both, and skipping the second one undoes
+    # exclude-downloaded-modules: false above -- two settings that look
+    # unrelated and hide the same finding.
+    - "**/.terraform/providers"
+    - "**/.terraform/plugins"
     - .git
 
 secret:

@@ -315,6 +315,29 @@ jobs:
             --require-hashes -r scripts/requirements.txt
           echo "python=${RUNNER_TEMP}/venv/bin/python" >> "$GITHUB_OUTPUT"
 
+      # The Terraform, scanned *after* init -- which is the only state in which
+      # a downloaded module exists on disk.
+      #
+      # This is the pass that can see the misconfigurations our wrapper modules
+      # cause inside upstream ones. The repository-wide `trivy fs` in the
+      # supply-chain job runs on a fresh checkout with no .terraform at all, so
+      # it covers first-party Terraform and nothing else; reading its green
+      # result as "the Terraform is clean" is the mistake this step exists to
+      # stop. `.trivy.yaml` carries the rest of the reasoning, including why
+      # exclude-downloaded-modules is false and what to do with a finding that
+      # is genuinely upstream's.
+      #
+      # It blocks, like every other scanner in this file. A scan whose findings
+      # do not block is a report, and nobody reads reports.
+      - name: scan the terraform, downloaded modules included
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: tf
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivy-config: .trivy.yaml
+
       # Duplicate YAML keys are silently last-one-wins, so a discarded
       # scheduling or admission-control block looks exactly like a correct file.
       # This caught a real one while the chart was being written, which is why
