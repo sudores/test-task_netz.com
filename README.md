@@ -8,10 +8,14 @@ AWS.
 Two environments, **staging** and **production**, in separate AWS accounts, from **one** Terraform
 stack — so staging mirrors production by construction rather than by review discipline.
 
-> **Status.** The Terraform layer, the ArgoCD platform chart and the Part 1 write-up are complete.
-> The pipeline, the GitOps manifests, the demo service and the remaining documents are not written
-> yet — see [What is not built yet](#what-is-not-built-yet). Nothing in this repository has been
-> executed; see the [Mock & Non-Execution Register](#mock--non-execution-register).
+> **Status.** Every part of the brief has its deliverable: the Terraform layer, the ArgoCD platform
+> chart, the pipeline, the GitOps manifests, the demo service, and all five documents. What remains
+> is recorded as a gap in a named control rather than a missing file — including four gates that are
+> **deliberately red**, each a prerequisite with an owner rather than a bug.
+>
+> Almost nothing here has been executed, and the exceptions are listed rather than implied: the
+> [Mock & Non-Execution Register](#mock--non-execution-register) names every command that was run,
+> every one that was not, and the two defects that running things found anyway.
 
 ## Layout
 
@@ -19,26 +23,32 @@ stack — so staging mirrors production by construction rather than by review di
 | --- | --- |
 | `tf/` | the single root stack — wiring only, zero resources |
 | `tf/envs/{main,stag}/main.hcl` | per-environment backend configuration (not root modules — see `tf/envs/README.md`) |
-| `tf/modules/` | nine modules, each owning resources behind a narrow typed interface |
+| `tf/modules/` | ten modules, each owning resources behind a narrow typed interface |
 | `tf/s3_state/` | one-time bootstrap of an account's state bucket — a root, not a module, because it exists to break a cycle; the only Terraform a human runs |
-| `charts/platform/` | the single ArgoCD chart: AppProject + root Application + add-ons + ApplicationSet |
+| `charts/platform/` | the single ArgoCD chart: **three** AppProjects (root, add-ons, tenants) + root Application + add-ons + ApplicationSet |
 | `gitops/platform/` | what ArgoCD deploys that is ours rather than upstream: namespaces and their Pod Security labels, the Ratify trust policy, the SLO rules |
 | `gitops/apps/checkout/` | the workload. `base/` is identical everywhere; `overlays/{staging,prod}/` holds the digest the pipeline writes, the hostnames and the replica count |
 | `policy/` | Gatekeeper constraint templates and constraints — digest-only images, allowed registries, signatures, resources, ownership labels |
-| `docs/decisions/` | decision records for the choices worth challenging |
+| `docs/decisions/` | ten decision records for the choices worth challenging |
 | `app/` | the checkout service: `/healthz`, `/readyz`, `/version`, `/metrics`, `/api/checkout`. Standard library only, digest-pinned Dockerfile |
-| `.github/workflows/` | `ci.yml` (main and tags only), `deploy.yml` (per-environment, called twice), `validate.yml` (every check, on pull requests and main), `commit-signatures.yml`, `rollback.yml` |
-| `.github/actions/` | the shared pieces: `build-image` (build + scan) and `ecr-session` (OIDC + crane + registry login) |
+| `.github/workflows/` | `ci.yml` (main and tags only), `deploy.yml` (per-environment, called twice), `terraform.yml` (plan on pull requests, apply on merge), `validate.yml` (every check, on pull requests and main), `commit-signatures.yml`, `main-push-policy.yml`, `rollback.yml` |
+| `.github/actions/` | the shared pieces: `build-image` (build + scan), `ecr-session` (OIDC + crane + registry login) and `terraform-session` (a composite action, not a reusable workflow — a reusable workflow would change `job_workflow_ref` and need its own IAM trust entry) |
 | `.github/rulesets/` | the repository's own protections as JSON, with the reasoning — and the one gap GitHub cannot express — in `.github/rulesets/README.md` |
 | `.github/CODEOWNERS` | who has to approve what. Only load-bearing because the ruleset requires it |
-| `scripts/` | the pipeline's logic, out of YAML: `healthgate.sh`, `gitops-set-image.sh`, `gitops-commit-file.sh`, `app-fqdn.sh`, `rollback.sh` |
+| `scripts/` | the pipeline's logic, out of YAML: `healthgate.sh`, `gitops-set-image.sh`, `gitops-commit-file.sh`, `app-fqdn.sh`, `rollback.sh`, plus the gates no scanner provides — `check-yaml.py` (duplicate keys), `check-manifests.py` (the ArgoCD and workload assertions), `check-codeowners.sh` |
 | `docs/part1-terraform-bugs.md` | Part 1: the eight defects, what each caused, and the fix |
 | `docs/part3-pipeline-debug.md` | Part 3: two root causes, one derivative failure, and the corrected workflow |
+| `SECURITY.md` | the threat-driven write-up: what is enforced, what each signature check actually proves, and an exhaustive gaps section |
+| `COST_NOTES.md` | Karpenter vs Cluster Autoscaler vs Auto Mode, Cloudflare vs CloudFront, the autoscaling and caching posture, the budget brake — pricing models, deliberately no invented totals |
+| `ON-CALL.md` | first fifteen minutes, rollback, the break-glass path whose obvious version does not work here, backups, DR, and a postmortem template |
+| `dashboards.md` | the two SLOs, the burn-rate alerting, the panels with their queries, and what is not observable here |
+| `docs/technical-questions.md` | the six optional questions — all six answered, each grounded in the paths it touches |
+| `flake.nix`, `nix/` | a development shell holding no version numbers: `nix/versions.nix` reads them out of the files CI itself reads, so the shell cannot drift from the gate. See `docs/nix.md` |
 | `docs/supply-chain-pins.md` | every third-party pin, how it was resolved, and the exceptions |
 
 ## Key Decisions
 
-Eight of them, in full, with alternatives and accepted costs, in
+Ten of them, in full, with alternatives and accepted costs, in
 [`docs/decisions/`](docs/decisions/README.md). The four that shape everything else:
 
 ### 1. One stack; the environment is derived from credentials, never passed
@@ -414,6 +424,19 @@ Undisclosed mocks are worse than disclosed ones, so here is all of it.
 | **`TENANT_HOSTS`** | set in prod from `local.merchants`, but no Ingress rule exists for that hostname in either overlay, so the host→merchant binding cannot match today | the edge supplying tenant identity as a header derived from the custom hostname |
 | **OWASP Core Ruleset** | not deployed: its id could not be verified against Cloudflare's documentation | read the id from the account's ruleset listing, then a paranoia and scoring pass before it goes in front of a JSON API |
 | **Ratify chart version inferred** | `1.4.9` is the project's latest GitHub release; the chart is OCI-only and anonymous tag listing was refused | `helm show chart oci://…/ratify --version 1.4.9` before the first install |
+| **Cloudflare API token delivery** | documented in `tf/modules/edge/README.md` and unbuilt: `CLOUDFLARE_API_TOKEN` appears only in a comment in `tf/providers.tf`, no step in `terraform.yml` or the `terraform-session` action reads it from Secrets Manager, and the `cloudflare` secret container holds no value — so an apply fails at the Cloudflare provider | a step in `terraform-session` that reads the secret and exports the variable; the exec role can already do it |
+| **Cloudflare origin failover** | not built. `tf/modules/edge` has no load balancer, monitor or origin pool — the Cloudflare for SaaS *fallback origin* is where custom-hostname traffic goes, not a health-checked failover target. One region and one cluster, so there is also nothing to fail over *to*: an origin outage is a platform outage | a second origin, then a `cloudflare_load_balancer` with a monitor on `/healthz` and two pools — after the shared zone is split per environment, since a `kind = "zone"` ruleset already has two states contending over it |
+| **The break-glass procedure needs an API endpoint that does not exist** | containment is `kubectl -n argocd scale statefulset/argocd-application-controller --replicas=0`, and `endpoint_public_access` now defaults **false** with no override — so nobody on call can reach the API to run it. This is the sharpest consequence of fixing the endpoint, and it is the same step that would stop a from-scratch rebuild at phase two | one of the access paths in `tf/modules/cluster/README.md`; the ephemeral in-VPC executor is the preferred one and doubles as the fix for the two-phase apply |
+| **Recovery depends on GitHub Actions being up** | `main` requires a pull request with a code-owner approval and status checks, and the only bypass actor is the Actions app — so if Actions is unavailable a human cannot hand-commit the overlay either. The remaining options are a repo admin editing the ruleset, or in-cluster intervention | not a procedure yet; recorded so nobody spends ten minutes discovering it mid-incident |
+| **Log destination** | the OTel collector runs as a DaemonSet with logs collection and Kubernetes enrichment on, and the `observability` namespace drops to Pod Security `baseline` specifically to allow its host-filesystem access — but there is no backend, so the exporter is now explicitly `debug` and the records are counted and dropped. Declared rather than accidental, which it was | an exporter and a backend (VictoriaLogs, since the VictoriaMetrics stack is already in that namespace), `file_storage` plus a `sending_queue` so a collector restart does not lose what it buffered, and a redaction processor — the collector being the right chokepoint for it on a checkout path |
+| **Auto Mode node pools** | only the two built-in pools (`system`, `general-purpose`). No `NodePool` or `NodeClass` exists, so instance-type selection, consolidation policy, disruption budgets and node expiry are all AWS defaults — the largest cost lever in the platform is unexercised | a `NodePool`/`NodeClass` as an ArgoCD Application, starting with a size ceiling and an explicit consolidation policy |
+| **Cost allocation on EKS** | `default_tags` covers only Terraform-created resources, so the ALB, the CSI-created volumes and Auto Mode's nodes and ENIs are untagged, and nothing reads the ownership labels `policy/` enforces | `alb.ingress.kubernetes.io/tags`, a tagging `StorageClass`, a custom `NodePool`/`NodeClass`, and EKS split cost allocation data |
+| **CloudTrail data-event scope** | the selector excludes the trail's own bucket but not the account log bucket or the state bucket, so it bills per event for the access logs generated by the very reads it watches | add both to the exclusion list, or scope the selector to the assets bucket by ARN prefix |
+| **Edge asset cache has no origin** | the `/assets/` cache rule is configured, but the ALB is the only origin, the service registers no `/assets/` route, and `app/main.go` stamps `Cache-Control: no-store` on every response — so a service-side implementation would be refused by the rule's `respect_origin` mode and cache nothing | front the bucket from Cloudflare for that prefix, or add the route and scope `no-store` to the API paths first |
+| **Cost figures** | `COST_NOTES.md` contains no dollar totals anywhere: no account, no usage data, so it reasons about pricing models and relative magnitude only. Auto Mode's per-instance management fee and AWS Budgets' forecast-history requirement are both marked unverified | read both off the pricing page and the account, then quantify the fee against the managed pool's floor |
+| **Postgres backup and DR are a design, not an implementation** | `ON-CALL.md` carries frequency, retention, PITR, encryption, delete protection and a restore procedure for a database that does not exist. Every number traces to the Postgres row above rather than to a resource | the `aws_db_instance` and its backup configuration, then the quarterly restore rehearsal — until one has been run, a restore procedure is an intention |
+| **No game day** | nothing in `ON-CALL.md` has been executed against a live cluster: the rollback has never been exercised, the break-glass procedure never performed, no restore ever attempted. No RTO or RPO is stated anywhere, deliberately — measuring them is part of the exercise | the timed actions listed at the end of `ON-CALL.md`, with every command that did not work as written fixed in the same pull request |
+| **Two-party control on break-glass** | not expressible in IAM: a trust policy evaluates one principal. The role exists with fresh-MFA trust, a one-hour ceiling and an alarm on use, but there is no human principal in either account — only the root user can assume it | an IdP group with an approval step in front of it, Systems Manager Change Manager, or the role in a separate account with different admins |
 | **A namespace per tenant tier** | the tenant AppProject has one destination namespace, so a second merchant tier would share `checkout` | a namespace, a project and a secret prefix per tier, generated from the same list the ApplicationSet uses |
 
 ### Controls that are partial, with the gap named
@@ -434,6 +457,7 @@ hole rather than an absence.
 | **The log bucket's lifecycle belongs to the pipeline** | the boundary denies deleting the logs and bypassing retention, but the pipeline owns the bucket's lifecycle rules, so it can still expire them in a day. That change is a management event in a trail it cannot reach. Closing it properly means moving the log bucket into the bootstrap stack and losing lifecycle management from the platform stack |
 | **State Object Lock is GOVERNANCE, not COMPLIANCE** | an escalated admin with `s3:BypassGovernanceRetention` can still erase versions; the bucket policy restricts that to the recovery identities and the alarm is the control. COMPLIANCE was rejected because it cannot be shortened by anyone including root, and on a bucket the backend versions every run a wrong value is unfixable storage |
 | **The us-east-1 alert topic is unencrypted** | KMS keys are regional, so SSE there means a second CMK to protect the name of an IAM API call, and `alias/aws/sns` cannot be granted to EventBridge at all. Scanners will flag it; the justification is the comment, not a suppression |
+| **The origin lock is half wired** | `authenticated_origin_pull` is on at the zone (default true, and the root passes nothing), but it is inert until the ALB verifies the certificate, and the zone-level certificate is Cloudflare's shared one. The `origin_lock` output carrying Cloudflare's published ranges is **consumed by nothing** — there is no security group and no ingress annotation anywhere in the tree |
 | **No NetworkPolicy anywhere** | `/metrics` on 9090 is off the internet (the Ingress names only the `http` port) but reachable from any pod in the cluster. The shape of the right policy, and why it was not guessed at, is in the ArgoCD lane's note: a policy that selects a pod makes that direction deny-by-default, so it must enumerate the ALB's own ingress too — and whether Auto Mode's CNI enforces NetworkPolicy for these pods was not verifiable offline. A policy that is silently not enforced is worse than none |
 | **Two environments' secret prefixes in one constraint** | `checkout-secret-paths` allows `zenith-prod/checkout` *and* `zenith-staging/checkout` in both clusters, because `policy/` is plain YAML with nothing to template from. Harmless today, since the other environment's secret is in another AWS account |
 | **`admin` and `edit` are not denied** | the roleRef constraint refuses `cluster-admin` and `system:masters`. A RoleBinding to `admin` or `edit` reads every Secret in its namespace and is not refused, because confirming the six upstream charts do not bind them needs the charts rendered |
@@ -523,5 +547,8 @@ rather than a missing file, with two exceptions:
 One forward reference remains, and it is intentional: `known-good.json` does not exist in either
 overlay. It is written by the pipeline after a health gate passes, so seeding it would mean inventing
 a digest that was never deployed — and `scripts/rollback.sh` already handles its absence by saying
-there is nothing to roll back to. Comments in the Terraform code still point at `SECURITY.md` and
-`COST_NOTES.md`, which is tracked above rather than left for a reviewer to trip over.
+there is nothing to roll back to. Comments in the Terraform code point at
+[`SECURITY.md`](SECURITY.md) and [`COST_NOTES.md`](COST_NOTES.md), and both now exist — though
+`COST_NOTES.md` deliberately answers two of those references with pricing models rather than the
+figures they asked for, because there is no account and no usage data here and an invented total
+presented as an estimate is the worst thing that file could contain.
