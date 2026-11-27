@@ -6,7 +6,8 @@
 #
 #   publish   AWS credentials, no write access to the repository
 #   promote   write access to the repository, no AWS credentials
-#   gate      neither -- it only makes HTTPS requests to a public hostname
+#   gate      a read-only repository token and nothing else -- enough to check
+#             out the probe scripts, not enough to change anything
 #   confirm   write access to the repository, no AWS credentials
 #
 # Nothing in this file can reach Kubernetes. Deployment happens because ArgoCD
@@ -92,6 +93,7 @@ jobs:
       - name: check the deploy pause switch
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}
+          ENVIRONMENT: ${{ inputs.environment }}
           PARAMETER: /zenith-${{ inputs.environment }}/deploys_enabled
         run: |
           set -euo pipefail
@@ -99,7 +101,7 @@ jobs:
           enabled="$(aws ssm get-parameter --name "${PARAMETER}" --query 'Parameter.Value' --output text)"
 
           if [ "${enabled}" != "true" ]; then
-            echo "::error::deploys to ${{ inputs.environment }} are paused (${PARAMETER}=${enabled})."
+            echo "::error::deploys to ${ENVIRONMENT} are paused (${PARAMETER}=${enabled})."
             echo "Someone paused them on purpose. Find out why before setting it back to true."
             exit 1
           fi
@@ -173,12 +175,42 @@ jobs:
             --predicate "${RUNNER_TEMP}/artifact/sbom.cdx.json" \
             "${ref}"
 
-          # Verified immediately, against the identity this workflow actually
-          # has. A signature nobody has ever verified is a signature that does
-          # not work, and this is the cheapest possible place to find that out.
+          # What this verify does and does not prove, stated plainly because
+          # the step reads like provenance verification and is not:
+          #
+          #   it proves  the signature this job made eleven lines ago is in the
+          #              registry, fetchable by digest, and carries the
+          #              certificate identity we expect -- so a broken signing
+          #              step, a misconfigured OIDC issuer or a push that
+          #              silently did not carry the signature fails here, on
+          #              the deploy that caused it, rather than at admission
+          #              during the next rollout;
+          #
+          #   it does not prove anything about provenance. A pipeline verifying
+          #              its own fresh signature is a self-consistency check:
+          #              whoever can make the signature can make it verify. The
+          #              verification that is worth something happens where the
+          #              verifier is a different party from the signer -- Ratify
+          #              and Gatekeeper at admission, against the trust policy
+          #              in gitops/platform/ratify/, which is what actually
+          #              refuses to run an unsigned image.
+          #
+          # --certificate-identity, not --certificate-identity-regexp. The
+          # identity is the job_workflow_ref claim from this job's OIDC token:
+          # the file that *defines* the job, at the ref it ran from. An exact
+          # string is the anchored form of that pattern without a quoting
+          # problem -- the regexp this replaces had unescaped dots (`.` matches
+          # any character) and no end anchor, so the trailing `@` accepted this
+          # workflow at any ref at all, including a branch an attacker with
+          # write access could push. Anchoring the ref is the point of the
+          # check, so it is not optional.
+          #
+          # If this ever fails to match, read the job_workflow_ref claim out of
+          # the run's token and fix the expectation. Loosening the pattern
+          # removes the only thing the step asserts.
           cosign verify \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/.github/workflows/deploy.yml@" \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/deploy.yml@${GITHUB_REF}" \
             "${ref}"
 
   # -------------------------------------------------------------------------
@@ -208,12 +240,23 @@ jobs:
       # and requires review, so the Actions app is a bypass actor on that
       # ruleset. A bypass is all-or-nothing -- GitHub has no way to say "this
       # actor may only commit to gitops/apps/**/overlays/**". The compensating
-      # controls are detective rather than preventive: this job's token can only
-      # write, the script only ever touches one path, and
-      # .github/workflows/pr-policy.yml fails any push whose author is the
-      # Actions app and whose diff leaves the overlay paths. The preventive
-      # answer is a separate GitOps repository, which is also where this would
-      # go the moment there is more than one service.
+      # controls are detective rather than preventive:
+      #
+      #   * this job's token can write and nothing else -- no AWS, no packages,
+      #     no actions;
+      #   * scripts/gitops-set-image.sh refuses any path outside the overlay
+      #     allow-list in scripts/lib.sh, and any digest that is not a digest;
+      #   * .github/workflows/main-push-policy.yml fails any push to main whose
+      #     **committer** is the Actions app and whose diff leaves those paths
+      #     -- committer, not author, because the author field is self-asserted
+      #     (see commit-signatures.yml);
+      #   * commit-signatures.yml runs on pushes to main as well as pull
+      #     requests, so a commit that bypassed the platform's signature rule is
+      #     still checked.
+      #
+      # The preventive answer is a separate GitOps repository, which is also
+      # where this would go the moment there is more than one service.
+      # .github/rulesets/README.md carries the decision and what it leaves open.
       - name: set the image digest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -240,10 +283,29 @@ jobs:
     needs: promote
     runs-on: ubuntu-24.04
 
-    # Nothing. This job waits and makes HTTPS requests to a public hostname; it
-    # has no business being able to do anything else, and a gate with
-    # credentials is a gate that can be made to lie.
-    permissions: {}
+    # contents: read, and nothing else. This job waits and makes HTTPS requests
+    # to a public hostname; a gate with credentials is a gate that can be made
+    # to lie.
+    #
+    # It was `permissions: {}`, which is the honest intent and does not work: a
+    # job with no permissions gets a GITHUB_TOKEN with no scopes, and
+    # actions/checkout authenticates with that token. On a public repository the
+    # clone succeeds anyway and the mistake is invisible; on a private one --
+    # which this is -- every deploy fails at the first step with a 404 that
+    # reads like a missing repository. The checkout is not removable: the gate
+    # runs scripts/app-fqdn.sh and scripts/healthgate.sh, and reads the
+    # hostname out of the overlay's own Ingress precisely so that it cannot be
+    # pointed at the wrong environment by a GitHub variable.
+    #
+    # What was load-bearing about `{}` survives unchanged, and it is not the
+    # empty map: it is the absence of `id-token` and of `environment:`. Without
+    # id-token this job cannot mint an OIDC token at all, and the deploy role's
+    # trust policy additionally requires sub=repo:<org>/<repo>:environment:<env>
+    # -- so a job that has no environment cannot hold an AWS session even if
+    # some future edit grants it the token. contents: read moves neither of
+    # those.
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -293,17 +355,29 @@ jobs:
       # breaching its error budget". That distinction is what makes the rollback
       # target trustworthy -- rolling back to the previous commit would, after
       # two bad deploys in a row, roll back to another bad deploy.
+      # Every value this step uses arrives through `env:`, like every other
+      # step in this file. The two that used to be interpolated directly --
+      # the digest into `jq --arg` and the environment into a path and a commit
+      # message -- were the one place the pattern broke. `${{ }}` is substituted
+      # into the script text before bash ever sees it, so the shell's quoting
+      # does not apply to it: a value containing a quote ends the argument and
+      # starts another one. Neither input can carry a quote today (the digest
+      # comes from an OCI index, the environment from a two-entry matrix in
+      # ci.yml), which is exactly why it was easy to miss and why it is worth
+      # fixing while nothing depends on it.
       - name: write known-good.json
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ needs.publish.outputs.image-repository }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DIGEST: ${{ inputs.digest }}
         run: |
           set -euo pipefail
 
-          path="gitops/apps/checkout/overlays/${{ inputs.environment }}/known-good.json"
+          path="gitops/apps/checkout/overlays/${ENVIRONMENT}/known-good.json"
 
           jq -n \
-            --arg digest "${{ inputs.digest }}" \
+            --arg digest "${DIGEST}" \
             --arg repository "${REPOSITORY}" \
             --arg revision "${GITHUB_SHA}" \
             --arg confirmed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -314,7 +388,7 @@ jobs:
           scripts/gitops-commit-file.sh \
             "${path}" \
             "${RUNNER_TEMP}/known-good.json" \
-            "chore(${{ inputs.environment }}): known-good ${{ inputs.digest }}"
+            "chore(${ENVIRONMENT}): known-good ${DIGEST}"
 
   # -------------------------------------------------------------------------
   # Roll back if the gate failed.

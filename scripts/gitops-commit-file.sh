@@ -32,6 +32,13 @@ message="${3:?commit message}"
 
 branch="${GITOPS_BRANCH:-main}"
 
+# This script takes the path as an argument, which made it the loose end of the
+# bypass: a generic "commit any file" helper running with a token that can
+# write to a protected branch. The allow-list lives in scripts/lib.sh so that
+# both committing scripts answer to the same list, and so that widening it is
+# one reviewed diff rather than a new caller passing a different argument.
+assert_writable_path "${path}"
+
 workdir="$(mktemp -d)"
 trap 'rm -rf "${workdir}"' EXIT
 

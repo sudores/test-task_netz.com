@@ -1,0 +1,172 @@
+# ---------------------------------------------------------------------------
+# What is allowed to reach main without a pull request.
+#
+# main requires a reviewed pull request, and the pipeline does not open one: it
+# commits an image digest through the Contents API, which only works because
+# the GitHub Actions app is a bypass actor on the ruleset. A bypass is
+# all-or-nothing -- GitHub has no way to express "this actor may write only
+# under gitops/apps/**/overlays/**" -- so the Actions app can, in principle,
+# write anything to main, and main is what ArgoCD reconciles with selfHeal.
+# The full analysis is in .github/rulesets/README.md.
+#
+# This workflow is the restriction GitHub cannot enforce, written where it can
+# at least be observed. For every commit in a push to main it asks who the
+# committer was:
+#
+#   github-actions[bot]   the pipeline, writing past the review requirement.
+#                         Its diff must touch nothing outside the overlay
+#                         files, or this job fails.
+#   web-flow              GitHub created the commit: a squash merge, which is
+#                         the only way a pull request lands here. It went
+#                         through review, so there is nothing to check.
+#   anything else         a locally-made commit that reached main without a
+#                         pull request. There is no legitimate route for that,
+#                         and the bypass actor list does not include humans.
+#
+# Being honest about what this is: **detective, not preventive.** It runs after
+# the push, so it cannot stop one, and ArgoCD may well have synced before it
+# finishes. What it buys is that the bypass stops being invisible -- a commit
+# that used it to touch anything else leaves a failed check on main with the
+# paths named, instead of being discovered later. The preventive answer is a
+# separate GitOps repository, where the pipeline's write access is to a
+# repository that contains nothing else.
+#
+# Two deliberate omissions:
+#
+#   * No checkout, and no write permission. Like commit-signatures.yml, this
+#     reads everything from the API, so there is nothing here for a commit
+#     under examination to execute.
+#   * It is **not** in the ruleset's required_status_checks. It runs on push
+#     only, so it would never report on a pull request -- and a required check
+#     that cannot report is not a gate, it is a permanent merge block. The
+#     gate that runs on pull requests is validate.yml.
+# ---------------------------------------------------------------------------
+
+name: main push policy
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  # Per push, and never cancelled: each push is a separate question, and the
+  # answer to the previous one is not superseded by a newer commit.
+  group: main-push-policy-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  lanes:
+    name: main push policy
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: every commit that skipped review stayed in its lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          # The identity the bypass is granted to. The Actions app's commits
+          # through the Contents API carry this login as the committer, which
+          # is also why .github/allowed-signers lists it.
+          BYPASS_COMMITTER: "github-actions[bot]"
+          # GitHub's own committer identity for commits it creates on
+          # somebody's behalf -- here, the squash merge of a reviewed pull
+          # request.
+          MERGE_COMMITTER: web-flow
+        run: |
+          set -euo pipefail
+
+          # The allow-list is read from scripts/lib.sh **as it was before this
+          # push**, not from the pushed tree. The scripts that hold the write
+          # token enforce the same pattern, so keeping one copy is the point --
+          # but reading the pushed copy would let a single bypassed commit
+          # widen the pattern and then satisfy it. The previous revision cannot
+          # be rewritten by the push being examined.
+          base="${BEFORE}"
+          case "${base}" in
+            0000000000000000000000000000000000000000|"")
+              echo "::notice::no previous revision for this ref; reading the allow-list from ${AFTER}"
+              base="${AFTER}"
+              ;;
+          esac
+
+          allowed="$(gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/lib.sh?ref=${base}" --jq '.content' \
+            | base64 -d \
+            | sed -n "s/^GITOPS_WRITABLE_PATHS='\(.*\)'$/\1/p")"
+
+          if [ -z "${allowed}" ]; then
+            echo "::error::could not read GITOPS_WRITABLE_PATHS out of scripts/lib.sh at ${base}."
+            echo "Failing closed: without the allow-list this job cannot say whether a push stayed in its lane."
+            exit 1
+          fi
+
+          echo "allow-list: ${allowed}"
+
+          # The commits in this push. A force-push or a branch creation makes
+          # the range unusable, and that is itself worth failing on: both are
+          # refused by the ruleset, so seeing one means the ruleset is not
+          # doing what this file assumes.
+          if [ "${base}" != "${BEFORE}" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/commits/${AFTER}" --jq '[.]' > commits.json
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${AFTER}" --jq '.commits' > commits.json
+          fi
+
+          count="$(jq 'length' commits.json)"
+          echo "${count} commit(s) in this push"
+
+          failed=0
+          for i in $(seq 0 $((count - 1))); do
+            sha="$(jq -r ".[${i}].sha" commits.json)"
+            committer="$(jq -r ".[${i}].committer.login // \"\"" commits.json)"
+
+            if [ "${committer}" = "${MERGE_COMMITTER}" ]; then
+              echo "ok ${sha} (${committer}: a reviewed pull request)"
+              continue
+            fi
+
+            if [ "${committer}" != "${BYPASS_COMMITTER}" ]; then
+              echo "::error::${sha} was committed by '${committer:-an account GitHub could not resolve}'."
+              echo "Only ${MERGE_COMMITTER} (a merged pull request) and ${BYPASS_COMMITTER} (the pipeline) may reach main."
+              failed=1
+              continue
+            fi
+
+            # The per-commit file list, which `compare` does not give per
+            # commit. Renames are checked on both names: moving a file out of
+            # the overlay is as much a change to it as editing it.
+            paths="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}" \
+              --jq '.files[]? | .filename, (.previous_filename // empty)')"
+
+            if [ -z "${paths}" ]; then
+              echo "::error::${sha} is a pipeline commit with no files; expected exactly one overlay file."
+              failed=1
+              continue
+            fi
+
+            while IFS= read -r path; do
+              if printf '%s' "${path}" | grep -qE "${allowed}"; then
+                echo "ok ${sha} ${path}"
+              else
+                echo "::error::${sha} was pushed to main by ${BYPASS_COMMITTER} and changed ${path}."
+                echo "That commit bypassed the review requirement, and ${path} is not one of the GitOps overlay files it is allowed to touch."
+                failed=1
+              fi
+            done <<< "${paths}"
+          done
+
+          if [ "${failed}" -ne 0 ]; then
+            echo
+            echo "A push to main left the lane the ruleset bypass was granted for."
+            echo "Treat it as a compromised pipeline token until proven otherwise: ArgoCD reconciles main"
+            echo "with selfHeal, so whatever landed is already being applied. Revert the commit through a"
+            echo "pull request, then read .github/rulesets/README.md -- this is the residual risk it names."
+            exit 1
+          fi
+
+          echo "every commit in this push stayed in its lane"

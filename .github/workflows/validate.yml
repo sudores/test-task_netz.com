@@ -212,7 +212,88 @@ jobs:
             failed=1
           fi
 
+          # Helm charts, which this audit said nothing about -- and the thing
+          # it said nothing about is ArgoCD itself. tf/modules/gitops pulls the
+          # argo-cd chart from a live HTTPS repository by version, so a range
+          # there would mean the component that reconciles everything else is
+          # whichever one was published most recently when the bootstrap ran.
+          #
+          # In Terraform, a chart version is a `version =` attribute. Provider
+          # constraints use the same attribute name and *should* be ranges in a
+          # module (a module that pins exactly cannot be composed), so
+          # versions.tf is excluded by path -- which also makes this check
+          # enforce the convention that provider constraints live there and
+          # nowhere else.
+          floating_charts="$(grep -rn --include='*.tf' -E '^[[:space:]]*version[[:space:]]*=' tf/ \
+            | grep -v '/versions\.tf:' \
+            | grep -vE '=[[:space:]]*("[0-9]+\.[0-9]+\.[0-9]+"|var\.)' || true)"
+          if [ -n "${floating_charts}" ]; then
+            echo "::error::Helm chart versions in Terraform that are neither an exact x.y.z nor a variable:"
+            echo "${floating_charts}"
+            failed=1
+          fi
+
+          # The variable leg of the same check. `version = var.x` is only a pin
+          # if the variable refuses anything else, so every *_chart_version
+          # variable has to carry both an exact default and a validation. What
+          # is checkable here is that the constraint exists; whether the regexp
+          # inside it is right is not, which is why the default is checked too.
+          declared="$(grep -rhcE '^variable "[a-z_]*chart_version"' --include='variables.tf' tf/ \
+            | awk '{ total += $1 } END { print total + 0 }')"
+          validated="$(grep -rhA12 -E '^variable "[a-z_]*chart_version"' --include='variables.tf' tf/ \
+            | grep -cE 'can\(regex\("\^\[0-9\]' || true)"
+          defaulted="$(grep -rhA12 -E '^variable "[a-z_]*chart_version"' --include='variables.tf' tf/ \
+            | grep -cE '^[[:space:]]*default[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' || true)"
+          if [ "${declared}" -eq 0 ] || [ "${validated}" -ne "${declared}" ] || [ "${defaulted}" -ne "${declared}" ]; then
+            echo "::error::${declared} chart-version variable(s) in tf/, ${validated} with an exact-version validation, ${defaulted} with an exact default."
+            echo "A chart version reached through a variable is pinned by that variable or not at all."
+            failed=1
+          fi
+
+          # The other place charts are referenced is charts/platform/values.yaml,
+          # where every add-on is an ArgoCD Application and `targetRevision` on
+          # a chart source *is* the chart version. Those are not grepped here,
+          # deliberately: the iac job renders the chart and
+          # scripts/check-manifests.py asserts an exact x.y.z on every chart
+          # source in the render. That is the stronger check, because it judges
+          # what ArgoCD is actually handed rather than the values file it was
+          # built from -- a chart whose version comes from a template would
+          # pass a grep over values.yaml and fail there.
+
           exit "${failed}"
+
+      # Two flags that must never appear in anything this repository executes.
+      #
+      # With one root module and a backend file per environment, -migrate-state
+      # and -force-copy do not resolve a backend mismatch: they copy one
+      # environment's state onto the other environment's key, which is the
+      # single most destructive thing this layout makes possible
+      # (tf/envs/README.md). -reconfigure is always the correct flag here,
+      # because switching environments is never a state migration.
+      #
+      # Scoped to the directories that run commands. docs/ and tf/envs/README.md
+      # discuss both flags in prose, which is the point of them.
+      #
+      # Two details that keep the check from failing on itself, both of which
+      # the pin audit above had to learn too:
+      #
+      #   * the brackets. Without them this grep matches its own source line
+      #     and every run fails. A bracketed single character is the same
+      #     pattern to the regex engine and a different string on disk.
+      #   * comment lines are dropped. Several files here explain *why* these
+      #     flags are forbidden, and a check that forbids explaining itself is
+      #     a check people route around. Only lines that run are in scope.
+      - name: no state-migration flags
+        run: |
+          set -euo pipefail
+          found="$(grep -rnE -- '[-]migrate-state|[-]force-copy' .github/ scripts/ \
+            | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+          if [ -n "${found}" ]; then
+            echo "::error::a state-migration flag appears in something this repository executes:"
+            echo "${found}"
+            exit 1
+          fi
+          echo "no state-migration flags outside comments in .github/ or scripts/"
 
       # Every script in here runs with a cloud session or a write token. The
       # shell's failure modes are quiet by default, and shellcheck is the only
@@ -237,9 +318,11 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.11.4
-          # The plan output is posted by terraform.yml, which is the only
-          # workflow that may hold credentials. This job does not need the
-          # wrapper and should not have it.
+          # The wrapper captures stdout into step outputs so a later step can
+          # post it. Nothing here wants that: this job holds no credentials and
+          # posts nothing, and terraform.yml -- the only workflow that does hold
+          # credentials -- turns it off for the stronger reason that a plan must
+          # not reach anywhere it could be read back.
           terraform_wrapper: false
 
       - name: fmt
@@ -263,12 +346,56 @@ jobs:
             echo "::endgroup::"
           done
 
+      # The Python checks' one dependency, pinned by version and by hash.
+      #
+      # A virtualenv rather than `pip install` into the system interpreter:
+      # Ubuntu 24.04 marks its Python externally managed (PEP 668), so a plain
+      # install either fails or needs --break-system-packages, and neither is
+      # something to put in a security gate. The venv is in RUNNER_TEMP and
+      # dies with the job.
+      - name: pinned python dependencies
+        id: python
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/venv"
+          "${RUNNER_TEMP}/venv/bin/pip" install \
+            --quiet --disable-pip-version-check \
+            --require-hashes -r scripts/requirements.txt
+          echo "python=${RUNNER_TEMP}/venv/bin/python" >> "$GITHUB_OUTPUT"
+
+      # The Terraform, scanned *after* init -- which is the only state in which
+      # a downloaded module exists on disk.
+      #
+      # This is the pass that can see the misconfigurations our wrapper modules
+      # cause inside upstream ones. The repository-wide `trivy fs` in the
+      # supply-chain job runs on a fresh checkout with no .terraform at all, so
+      # it covers first-party Terraform and nothing else; reading its green
+      # result as "the Terraform is clean" is the mistake this step exists to
+      # stop. `.trivy.yaml` carries the rest of the reasoning, including why
+      # exclude-downloaded-modules is false and what to do with a finding that
+      # is genuinely upstream's.
+      #
+      # It blocks, like every other scanner in this file. A scan whose findings
+      # do not block is a report, and nobody reads reports.
+      - name: scan the terraform, downloaded modules included
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: tf
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivy-config: .trivy.yaml
+
       # Duplicate YAML keys are silently last-one-wins, so a discarded
       # scheduling or admission-control block looks exactly like a correct file.
       # This caught a real one while the chart was being written, which is why
       # it blocks rather than warns. See the script's docstring.
       - name: yaml
-        run: python3 scripts/check-yaml.py
+        env:
+          PYTHON: ${{ steps.python.outputs.python }}
+        run: |
+          set -euo pipefail
+          "${PYTHON}" scripts/check-yaml.py
 
       # The lock file is the only pin that cannot be written by hand, and it is
       # not committed yet. Reported as a notice rather than a failure, because
@@ -283,6 +410,17 @@ jobs:
             echo "::notice::tf/.terraform.lock.hcl is not committed; providers are pinned by version only (docs/supply-chain-pins.md)"
           fi
 
+      # Helm, pinned. It is not a convenience here: it renders the manifests
+      # the policy gate below judges, so its version is part of the artifact
+      # under test, and "whichever Helm the image shipped this week" makes the
+      # gate's subject move without a commit. Terraform and the Go toolchain
+      # are pinned for the same reason; shellcheck and python3 are left to the
+      # image, because their drift is lint noise rather than a change in what
+      # is being gated.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
       # Renders the chart with its own values and checks the result is valid
       # YAML that Kubernetes would accept. `helm lint` catches the chart's own
       # mistakes; templating catches the ones that only appear once values are
@@ -290,20 +428,120 @@ jobs:
       - name: helm
         run: |
           set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/rendered"
           helm lint charts/platform
-          helm template platform charts/platform > "${RUNNER_TEMP}/rendered.yaml"
-          echo "rendered $(grep -c '^kind:' "${RUNNER_TEMP}/rendered.yaml") objects"
+          helm template platform charts/platform > "${RUNNER_TEMP}/rendered/chart.yaml"
+          echo "rendered $(grep -c '^kind:' "${RUNNER_TEMP}/rendered/chart.yaml") objects"
 
-      # The rendered output, scanned as Kubernetes manifests. Scanning the chart
-      # source would scan Go templates; scanning the render scans what the
-      # cluster is actually asked to run.
+      # kubectl, pinned for the same reason as Helm: `kubectl kustomize`
+      # renders the manifests the gates below judge, so the renderer's version
+      # is part of what is being tested. It is two minors ahead of the
+      # cluster's 1.35 on purpose -- this client never connects to anything, so
+      # the only thing its version decides is the embedded kustomize, and this
+      # is the version the overlays were rendered and verified with.
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: v1.37.0
+
+      # The workloads. This is the half that was missing.
+      #
+      # `helm template charts/platform` renders an AppProject, twelve
+      # Applications, an ApplicationSet and a ServiceAccount -- so a scan of
+      # that render alone was a scan of ArgoCD custom resources, for which no
+      # misconfiguration scanner has any policies. The thing that actually runs
+      # in the cluster is the Kustomize build of each overlay, and until now
+      # nothing in this pipeline rendered it.
+      #
+      # Both overlays, because they differ in exactly the places that matter:
+      # the hostname, the replica count, the secret paths and the digest.
+      - name: render the overlays
+        run: |
+          set -euo pipefail
+          for environment in staging prod; do
+            kubectl kustomize "gitops/apps/checkout/overlays/${environment}" \
+              > "${RUNNER_TEMP}/rendered/${environment}.yaml"
+            echo "${environment}: $(grep -c '^kind:' "${RUNNER_TEMP}/rendered/${environment}.yaml") objects"
+          done
+
+      # Everything rendered, scanned as Kubernetes manifests. Scanning the
+      # chart source would scan Go templates; scanning the render scans what
+      # the cluster is actually asked to run.
+      #
+      # What this pass does and does not cover, because the gap is the reason
+      # the next step exists: Trivy's Kubernetes checks key on `kind`. It has
+      # opinions about an Ingress, a Service and a Deployment, no policies at
+      # all for an ArgoCD AppProject, and none for an Argo `Rollout` -- which
+      # is the only workload this platform runs. So this step is worth having
+      # and cannot be the whole gate.
       - name: scan the rendered manifests
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
-          scan-ref: ${{ runner.temp }}/rendered.yaml
+          scan-ref: ${{ runner.temp }}/rendered
           severity: HIGH,CRITICAL
           exit-code: "1"
+
+      # The assertions no scanner makes: the AppProject's trust boundary, the
+      # Applications' pins and projects, and the Rollout's pod template judged
+      # against the same patterns and labels Gatekeeper enforces at admission
+      # (read out of policy/constraints/, so the two cannot drift).
+      #
+      # This is the check that would have caught
+      # `clusterResourceWhitelist: {group: "*", kind: "*"}` -- a project
+      # allowed to create any cluster-scoped object, ClusterRoleBindings
+      # included, which is cluster-admin wearing a modest name. See the
+      # script's docstring.
+      - name: argocd and workload policy
+        env:
+          PYTHON: ${{ steps.python.outputs.python }}
+        run: |
+          set -euo pipefail
+          "${PYTHON}" scripts/check-manifests.py \
+            "${RUNNER_TEMP}/rendered/chart.yaml" \
+            "${RUNNER_TEMP}/rendered/staging.yaml" \
+            "${RUNNER_TEMP}/rendered/prod.yaml"
+
+  # -------------------------------------------------------------------------
+  # Ownership.
+  # -------------------------------------------------------------------------
+  #
+  # CODEOWNERS is the only thing standing between a workflow file and a cloud
+  # credential, and GitHub's handling of a broken entry is the quietest failure
+  # in this repository: an entry naming a team or user it cannot resolve is
+  # **silently ignored**. The line stays, review of that path keeps looking
+  # required, and the requirement is nobody. The ruleset's
+  # require_code_owner_review cannot help -- it enforces the file, not whether
+  # the file is true.
+  #
+  # Its own job rather than a step inside `supply chain`, and deliberately
+  # **not** in the ruleset's required checks: while the organisation in this
+  # repository is a placeholder, this job fails, and a required check that
+  # fails for a known reason on every pull request blocks all work and teaches
+  # people to route around checks. So it is loud and visible and does not gate.
+  # The change that creates the teams is the change that adds `codeowners` to
+  # required_status_checks -- see .github/rulesets/README.md.
+  codeowners:
+    name: codeowners
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GITHUB_TOKEN resolves users and organisations, which are public, and
+      # cannot list teams -- GitHub answers a request it will not serve with
+      # the same 404 as a missing team. The script says which of the two it is
+      # looking at instead of guessing, and fails either way: an owner that
+      # cannot be confirmed is, to a merge requirement, an owner that does not
+      # exist. A token with read:org in CODEOWNERS_TOKEN upgrades the answer
+      # from "unconfirmed" to definitive.
+      - name: every owner resolves
+        env:
+          GH_TOKEN: ${{ secrets.CODEOWNERS_TOKEN || github.token }}
+        run: scripts/check-codeowners.sh
 
   # -------------------------------------------------------------------------
   # The image.
@@ -377,9 +615,22 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Two listeners, because the service has two: 8080 is the one the
+          # Ingress publishes, and 9090 carries /metrics on its own listener so
+          # that the metrics endpoint is not reachable from the internet. Both
+          # are published here precisely so this job can prove the split rather
+          # than assume it.
+          #
+          # SHARED_HOSTS names the hostnames this instance answers on. Without
+          # it the host-to-merchant binding would be bypassed for every probe
+          # below, and a DAST job that bypasses the thing it is meant to
+          # exercise tests a configuration that is never deployed. 172.17.0.1 is
+          # in the list because that is the address ZAP reaches the service on.
           docker run --detach --name checkout \
             --publish 8080:8080 \
+            --publish 9090:9090 \
             --env "IMAGE_DIGEST=sha256:$(printf 'dast' | sha256sum | cut -d' ' -f1)" \
+            --env "SHARED_HOSTS=127.0.0.1,172.17.0.1" \
             --read-only \
             --cap-drop ALL \
             --security-opt no-new-privileges \
@@ -423,10 +674,36 @@ jobs:
           curl --silent --fail http://127.0.0.1:8080/version | jq -e '.digest and .revision' > /dev/null \
             || { echo "::error::/version does not report a digest and a revision"; exit 1; }
 
+          # /metrics is on its own listener, and 8080 must not serve it. Checked
+          # rather than assumed: the split is what keeps the metrics endpoint
+          # off the internet, and "we moved it" is not the same statement as
+          # "the old path is gone".
+          [ "$(code http://127.0.0.1:8080/metrics)" = "404" ] \
+            || { echo "::error::/metrics is still served on 8080; the listener split is not real"; exit 1; }
+
           # The two series the SLOs are computed from must exist, or the
           # dashboards and the burn-rate alerts are measuring nothing.
-          metrics="$(curl --silent --fail http://127.0.0.1:8080/metrics)"
-          grep -q 'http_requests_total' <<< "${metrics}" || { echo "::error::no http_requests_total series"; exit 1; }
+          #
+          # The grammar, not a substring. A `grep http_requests_total` passes on
+          # a line that is not valid Prometheus exposition at all -- which is
+          # exactly what shipped: the digest label was emitted *outside* the
+          # closing brace (`...status="2xx"},digest="sha256:..."`), so every
+          # scrape of that series was dropped by the parser while this check
+          # went green. Anchored at both ends, with the digest required inside
+          # the braces and a value after the space.
+          metrics="$(curl --silent --fail http://127.0.0.1:9090/metrics)"
+          grep -qE '^http_requests_total\{[^}]*digest="sha256:[0-9a-f]{64}"\} [0-9]+$' <<< "${metrics}" \
+            || { echo "::error::no valid digest-labelled http_requests_total series"; exit 1; }
+
+          # And the broken shape must be absent. Written as an `if` rather than
+          # `grep -q ... && { ...; exit 1; }`: with `set -e`, that form leaves
+          # the step's last command status as a *failed* grep on the happy
+          # path, which fails the step for succeeding.
+          if grep -q '},digest=' <<< "${metrics}"; then
+            echo "::error::the digest label is outside the braces; the series is not valid exposition"
+            exit 1
+          fi
+
           grep -q 'http_request_duration_seconds_bucket{route="[^"]*",le="0.3"}' <<< "${metrics}" \
             || { echo "::error::no 0.3s latency bucket; the P95 <= 300ms SLO cannot be measured"; exit 1; }
 
@@ -453,26 +730,78 @@ jobs:
           [ "$(code http://127.0.0.1:8080/api/checkout)" = "405" ] \
             || { echo "::error::GET on a POST-only route does not return 405"; exit 1; }
 
+          # The host-to-merchant binding, from the outside. A multi-tenant
+          # checkout endpoint that serves any Host header serves every
+          # merchant's traffic as if it were one tenant's, and the only honest
+          # way to test that is to send a Host that is not bound to anything.
+          [ "$(code -X POST --header 'Host: attacker.example' \
+                --data '{"merchant_id":"m","amount_cents":100,"currency":"EUR"}' \
+                http://127.0.0.1:8080/api/checkout)" = "403" ] \
+            || { echo "::error::an unbound Host header is not rejected with 403"; exit 1; }
+
       # The actual dynamic scan: spider, then passive-check everything it found.
       # The target is the docker bridge gateway, not localhost, because ZAP runs
       # in its own container -- 127.0.0.1 there is ZAP itself, which is the
       # single most common reason a ZAP job reports a clean scan of nothing.
+      # /metrics is not in scope here, and that is the point of the listener
+      # split: ZAP only ever sees 8080, which is what the Ingress publishes.
       - name: zap baseline
         uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
         with:
           target: http://172.17.0.1:8080
-          # -a includes the alerts that are informational by default; this is a
-          # small JSON API with no browser surface, so there is no noise budget
-          # to protect.
+          # -a adds the *alpha* passive scan rules -- the newer checks that are
+          # not on by default yet. This is a small JSON API with no browser
+          # surface, so there is no noise budget to protect and the extra rules
+          # cost nothing. (It does not mean "include informational alerts",
+          # which is what this comment used to claim: that is -i, and -i would
+          # *weaken* the scan by defaulting unlisted rules to INFO.)
           cmd_options: "-a"
-          # Any finding fails the job. Tuning goes in .zap/rules.tsv with a
-          # reason, where it is reviewable -- not into a flag here.
+          # Any finding fails the job, and this input is what makes that true:
+          # zap-baseline.py defaults every alert to WARN and exits 2 when there
+          # is one, and the action turns a 1 or a 2 into a failure only when
+          # this is set. .zap/rules.tsv carries the whole exit-code table and
+          # the reason it has no entries.
           fail_action: true
           # The action opens a GitHub issue per finding by default. Findings
           # belong to the pull request that caused them, not to a growing pile
           # of issues nobody closes.
           allow_issue_writing: false
           rules_file_name: .zap/rules.tsv
+
+      # The same verdict, reached independently of the action.
+      #
+      # Two things this catches that the step above cannot. First, the action
+      # decides whether to fail by matching the strings "exit code 1" and
+      # "exit code 2" in an error message, which is a fragile way to read an
+      # exit status -- here the alert list itself is the evidence. Second, a
+      # scan that never reached the service produces no alerts *and* no
+      # passes: zap-baseline.py exits 3 for that, which the action does fail
+      # on, but a missing report is the unambiguous version of the same
+      # statement and is worth asserting rather than inferring.
+      #
+      # `if: always()`, because the point is to have an opinion whether or not
+      # the action already formed one.
+      - name: zap raised nothing
+        if: always()
+        run: |
+          set -euo pipefail
+
+          report="${GITHUB_WORKSPACE}/report_json.json"
+          if [ ! -f "${report}" ]; then
+            echo "::error::no ZAP report at ${report}: the scan did not run, so nothing was verified."
+            exit 1
+          fi
+
+          alerts="$(jq '[.site[]?.alerts[]?] | length' "${report}")"
+          if [ "${alerts}" -ne 0 ]; then
+            echo "::error::ZAP raised ${alerts} alert(s); every one of them fails this job by design."
+            jq -r '.site[]?.alerts[]? | "  [\(.riskdesc)] \(.pluginid) \(.alert)"' "${report}"
+            echo "Fix the finding. A suppression goes in .zap/rules.tsv with a reason -- and read the"
+            echo "note there first: a FAIL or WARN line is inert unless the file also has an IGNORE line."
+            exit 1
+          fi
+
+          echo "ZAP raised no alerts"
 
       - name: container logs
         if: always()

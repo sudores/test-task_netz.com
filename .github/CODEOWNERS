@@ -11,7 +11,18 @@
 # PLACEHOLDER teams. These are the shape the ownership should take, not real
 # handles: `zenith-ai` is a placeholder organisation and the teams do not exist.
 # A CODEOWNERS entry naming a team that does not exist is silently ignored by
-# GitHub, which is the failure mode to watch for when these are replaced.
+# GitHub -- no warning, no annotation -- so every line below currently requires
+# nobody, including the ones on the Terraform that mints PowerUserAccess.
+#
+# That is no longer only a comment. The `codeowners` job in
+# .github/workflows/validate.yml runs scripts/check-codeowners.sh, which
+# resolves every owner here against the API and fails when one cannot be
+# confirmed to exist. It fails today, on purpose: a check that passes while the
+# ownership model does not exist is worse than the comment it replaced. It is
+# not a required status check until the teams are real, because a required
+# check that fails for a known reason on every pull request blocks all work --
+# and that one-line promotion is the last step of creating them
+# (.github/rulesets/README.md).
 
 # Default: the platform team owns everything not claimed below.
 *                                   @zenith-ai/platform

@@ -104,10 +104,26 @@ jobs:
             sha="$(jq -r ".[${i}].sha" commits.json)"
             verified="$(jq -r ".[${i}].commit.verification.verified" commits.json)"
             reason="$(jq -r ".[${i}].commit.verification.reason" commits.json)"
-            # .author is the GitHub account the commit is attributed to; it is
-            # null for a commit whose email matches no account, which is itself
-            # a reason to reject.
-            login="$(jq -r ".[${i}].author.login // \"\"" commits.json)"
+            # .committer, not .author, and the difference is the whole check.
+            #
+            # GitHub derives both from an email address in the commit object,
+            # but they answer different questions: the author is whoever the
+            # commit *says* wrote the change, and the committer is the identity
+            # the signature is validated against. `git commit --author` sets the
+            # first to anything at all, including the
+            # <id>+<login>@users.noreply.github.com address of an allow-listed
+            # account, which is derivable from a public profile. Sign that
+            # commit with your own key and the API returns
+            # verification.verified: true together with author.login naming
+            # somebody else -- so an allow-list keyed on .author admits any
+            # signer willing to type one flag.
+            #
+            # .committer is the account whose registered key GitHub checked, so
+            # it is the only field that means what .github/allowed-signers says
+            # it means. It is null when the committer email matches no account,
+            # which is a reason to reject rather than a reason to fall back to
+            # the author.
+            login="$(jq -r ".[${i}].committer.login // \"\"" commits.json)"
 
             if [ "${verified}" != "true" ]; then
               echo "::error::${sha} is not signed (${reason})"
@@ -116,18 +132,24 @@ jobs:
             fi
 
             if [ -z "${login}" ]; then
-              echo "::error::${sha} is signed but attributed to no GitHub account"
+              echo "::error::${sha} is signed, but its committer email matches no GitHub account"
               failed=1
               continue
             fi
 
             if ! grep -qxF "${login}" allowed.txt; then
-              echo "::error::${sha} is signed by ${login}, which is not in .github/allowed-signers"
+              echo "::error::${sha} was committed by ${login}, which is not in .github/allowed-signers"
               failed=1
               continue
             fi
 
-            echo "ok ${sha} ${login} (${reason})"
+            # The author is printed, never checked. It is self-asserted and a
+            # mismatch is legitimate -- applying somebody else's patch keeps
+            # their authorship -- but it belongs in the log, because a commit
+            # whose author is an allow-listed account and whose committer is
+            # somebody else is what an attempt on this check looks like.
+            author="$(jq -r ".[${i}].author.login // \"(no account)\"" commits.json)"
+            echo "ok ${sha} committer=${login} author=${author} (${reason})"
           done
 
           if [ "${failed}" -ne 0 ]; then

@@ -187,6 +187,10 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           DIGEST: ${{ steps.target.outputs.digest }}
           REASON: ${{ inputs.reason }}
+          # job.status is one of three fixed words, so this is the harmless end
+          # of the same pattern -- it is here through `env:` anyway, because the
+          # rule is cheaper to keep than to adjudicate per value.
+          STATUS: ${{ job.status }}
         run: |
           {
             echo "## Rollback: ${ENVIRONMENT}"
@@ -195,7 +199,7 @@ jobs:
             echo "| --- | --- |"
             echo "| target digest | \`${DIGEST}\` |"
             echo "| reason | ${REASON} |"
-            echo "| verified | ${{ job.status }} |"
+            echo "| verified | ${STATUS} |"
             echo
             echo "Next: open an incident note from the template in ON-CALL.md."
           } >> "$GITHUB_STEP_SUMMARY"

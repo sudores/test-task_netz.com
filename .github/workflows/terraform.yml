@@ -1,0 +1,300 @@
+# ---------------------------------------------------------------------------
+# Terraform: plan on a pull request, apply on merge.
+#
+# This file existing is itself a fix. `tf/modules/cicd-identity` pins the
+# terraform-exec role's trust policy to `job_workflow_ref` =
+# `.github/workflows/terraform.yml@refs/heads/main`, and that role holds
+# PowerUserAccess plus the IAM grants the stack needs. Until this file was
+# written, that was a pre-authorised slot: the first change to land a workflow
+# at this exact path -- from anyone who could get a pull request merged --
+# inherited the role. A trusted path with nothing behind it is worse than no
+# trust at all, because nothing about it looks wrong in review.
+#
+# Four properties, in the order they matter:
+#
+#   1. OIDC only. No access keys exist anywhere in this platform; every
+#      credential is a web-identity session that expires with the job.
+#   2. Per environment, through a GitHub Environment. The role's trust policy
+#      pins sub=repo:<org>/<repo>:environment:<env>, so a job that does not
+#      declare `environment:` receives a token AWS refuses -- the approval gate
+#      on prod is enforced by IAM, not only by GitHub's UI. The cost is stated
+#      below under "what this means for the prod plan".
+#   3. The account and the backend file have to agree *before* anything is
+#      read. In this design the environment is derived from the credentials
+#      (tf/main.tf) while the backend file is chosen by the caller, and nothing
+#      inside Terraform can notice that the two disagree. The assertion lives
+#      in .github/actions/terraform-session.
+#   4. The plan is never published. Not as a pull-request comment, not as an
+#      artifact, not in a step output -- see "the plan output" below.
+#
+# What is deliberately not here:
+#
+#   * `terraform fmt -check` and `terraform validate`. They need no credentials
+#     and already run for every pull request in validate.yml, under the
+#     `terraform and helm` required check. Running them again here would move
+#     them behind an environment approval, which is the one place they must not
+#     be.
+#   * Drift detection. There is no scheduled plan, so infrastructure changed
+#     outside this pipeline is noticed at the next tf/ change. A nightly plan
+#     per environment is the obvious addition and it needs somewhere to report
+#     to that is not a log nobody reads.
+#   * `-migrate-state` and `-force-copy`, which must never appear in this
+#     repository: with one root and a backend file per environment, they do not
+#     fix a backend mismatch, they copy one environment's state onto the
+#     other's key (tf/envs/README.md). validate.yml fails the build if either
+#     flag shows up in .github/ or scripts/.
+#
+# ## What this means for the prod plan
+#
+# The prod plan needs prod credentials, prod credentials require the prod
+# GitHub Environment, and that environment carries required reviewers. So a
+# pull request touching tf/ waits for a reviewer before its prod plan runs.
+# That is the direct consequence of deriving environment identity from
+# credentials, and it is accepted rather than worked around: the alternative is
+# a second, unapproved role that can read production, which is a larger hole
+# than the inconvenience it removes.
+#
+# It is also why neither job below is a required status check. A required
+# context that cannot report until a human approves an environment is not a
+# gate, it is a merge that stalls until somebody notices. `/tf/` is owned in
+# CODEOWNERS; the plan is evidence for the reviewer, not a gate on them. If
+# that is ever not enough, the honest fix is a read-only plan role per account
+# whose environment carries no reviewers -- and then the plan job can be
+# required.
+#
+# ## The plan output
+#
+# `terraform show -json` renders every attribute of every resource, which on
+# this stack includes KMS policies, SSM parameter values and whatever a
+# provider marks as sensitive-only-sometimes. So the plan file stays in
+# RUNNER_TEMP, is never uploaded as an artifact, and the only thing that
+# reaches the job summary is what each change *is*: the action and the resource
+# address, extracted with jq. `terraform_wrapper` is off in the shared action
+# for the same reason -- it exists to capture stdout into a step output so a
+# later step can post it, and that is precisely the thing that must not happen
+# here.
+#
+# Every job runs on a GitHub-hosted runner, pinned to ubuntu-24.04, for the
+# reasons in docs/decisions/0009-github-hosted-runners.md: CI holds the
+# credentials for everything it deploys to, so it runs on somebody else's
+# disposable VM rather than on a self-hosted runner in the VPC with a reusable
+# session on disk.
+# ---------------------------------------------------------------------------
+
+name: terraform
+
+on:
+  pull_request:
+    paths:
+      - tf/**
+      - .terraform-version
+      - .github/workflows/terraform.yml
+      - .github/actions/terraform-session/**
+  push:
+    branches: [main]
+    paths:
+      - tf/**
+      - .terraform-version
+      - .github/workflows/terraform.yml
+      - .github/actions/terraform-session/**
+
+permissions: {}
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Plan, on a pull request.
+  # -------------------------------------------------------------------------
+  plan:
+    name: plan ${{ matrix.environment }}
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+
+    # The GitHub Environment is not decoration here: it is the only way to get
+    # a token whose sub claim the exec role's trust policy accepts.
+    environment: ${{ matrix.environment }}
+
+    # Its own group, separate from apply's, because the two must not be allowed
+    # to cancel one another: a superseded plan is worthless and a cancelled
+    # apply is an incident. Mutual exclusion over the *state* is a different
+    # layer and is handled where it belongs -- the S3 backend's lock file, with
+    # -lock-timeout below.
+    concurrency:
+      group: terraform-plan-${{ matrix.environment }}-${{ github.ref }}
+      cancel-in-progress: true
+
+    permissions:
+      id-token: write
+      contents: read
+
+    strategy:
+      # Both plans, even if one fails. A reviewer needs to see production's
+      # plan whether or not staging's errored.
+      fail-fast: false
+      matrix:
+        include:
+          # The backend file per environment. `main` is production's, for
+          # historical reasons that tf/envs/README.md explains; the mapping is
+          # checked against tf/main.tf's accounts map at run time, so a
+          # cross-wired pair fails before anything is read.
+          - environment: staging
+            backend: envs/stag/main.hcl
+          - environment: prod
+            backend: envs/main/main.hcl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: session
+        uses: ./.github/actions/terraform-session
+        with:
+          environment: ${{ matrix.environment }}
+          backend-config: ${{ matrix.backend }}
+          role-arn: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+
+      # The plan file never leaves the runner. -lock-timeout rather than
+      # failing immediately, because a plan and an apply can legitimately
+      # collide on one state and waiting is the right answer.
+      - name: plan
+        run: |
+          set -euo pipefail
+          terraform -chdir=tf plan \
+            -input=false \
+            -lock-timeout=5m \
+            -out="${RUNNER_TEMP}/plan.bin"
+
+      # Actions and addresses only. No attribute values, so nothing a provider
+      # considers sensitive can reach a page somebody can read -- and the
+      # summary still answers the question a reviewer actually has, which is
+      # "what does merging this change, and does anything get destroyed".
+      - name: summarise what it would change
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+        run: |
+          set -euo pipefail
+
+          terraform -chdir=tf show -json "${RUNNER_TEMP}/plan.bin" > "${RUNNER_TEMP}/plan.json"
+
+          changes="$(jq -r '
+            [.resource_changes[]? | select(.change.actions != ["no-op"])]
+            | map("\(.change.actions | join("+"))\t\(.address)")
+            | sort
+            | .[]
+          ' "${RUNNER_TEMP}/plan.json")"
+
+          destroys="$(jq -r '
+            [.resource_changes[]? | select(.change.actions | index("delete"))] | length
+          ' "${RUNNER_TEMP}/plan.json")"
+
+          {
+            echo "## terraform plan: ${ENVIRONMENT}"
+            echo
+            if [ -z "${changes}" ]; then
+              echo "No changes. Infrastructure matches the configuration."
+            else
+              echo "\`${destroys}\` resource(s) would be destroyed or replaced-by-destroy."
+              echo
+              echo '```'
+              echo "${changes}"
+              echo '```'
+              echo
+              echo "Actions and addresses only. The plan itself is not published anywhere:"
+              echo "it renders every attribute of every resource. Read it in the job log of a"
+              echo "run you trust, or run the plan yourself against the same backend file."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${destroys}" -gt 0 ]; then
+            echo "::warning::${ENVIRONMENT}: this plan destroys ${destroys} resource(s). Read the summary before approving."
+          fi
+
+  # -------------------------------------------------------------------------
+  # Apply, on merge to main.
+  # -------------------------------------------------------------------------
+  #
+  # Staging first, then production, and production does not start if staging
+  # failed: `max-parallel: 1` with the default `fail-fast` makes the matrix
+  # sequential and aborts the rest on a failure. Same mechanism as ci.yml's
+  # release job, for the same reason -- production's approval should not be
+  # requested while staging is still unproven.
+  apply:
+    name: apply ${{ matrix.environment }}
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+
+    environment: ${{ matrix.environment }}
+
+    # Never cancelled. An apply interrupted halfway leaves real infrastructure
+    # in a state no plan predicted, and the minutes saved are worth nothing
+    # against that.
+    concurrency:
+      group: terraform-apply-${{ matrix.environment }}
+      cancel-in-progress: false
+
+    permissions:
+      id-token: write
+      contents: read
+
+    strategy:
+      max-parallel: 1
+      matrix:
+        include:
+          - environment: staging
+            backend: envs/stag/main.hcl
+          - environment: prod
+            backend: envs/main/main.hcl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: session
+        uses: ./.github/actions/terraform-session
+        with:
+          environment: ${{ matrix.environment }}
+          backend-config: ${{ matrix.backend }}
+          role-arn: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+
+      # Planned and applied in one job, deliberately. Applying a saved plan is
+      # what makes "apply exactly what was reviewed" true, and the plan file
+      # cannot travel between jobs without becoming an artifact -- which is a
+      # downloadable copy of every attribute of every resource. So it is
+      # produced and consumed inside one job, in RUNNER_TEMP, and never leaves.
+      - name: plan
+        run: |
+          set -euo pipefail
+          terraform -chdir=tf plan \
+            -input=false \
+            -lock-timeout=5m \
+            -out="${RUNNER_TEMP}/plan.bin"
+
+      # No -auto-approve: applying a saved plan file needs no approval prompt,
+      # because the decision was made when the plan was written. -auto-approve
+      # with no plan file would apply whatever a fresh plan happens to produce,
+      # which is a different thing wearing the same name.
+      - name: apply
+        run: |
+          set -euo pipefail
+          terraform -chdir=tf apply \
+            -input=false \
+            -lock-timeout=5m \
+            "${RUNNER_TEMP}/plan.bin"
+
+      - name: summary
+        if: always()
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## terraform apply: ${ENVIRONMENT}"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| result | ${STATUS} |"
+            echo "| source | ${GITHUB_SHA} |"
+          } >> "$GITHUB_STEP_SUMMARY"
