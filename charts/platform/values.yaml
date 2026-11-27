@@ -495,9 +495,26 @@ projects:
 
 # ---------------------------------------------------------------------------
 # Sync behaviour shared by every Application below.
+#
+# selfHeal and prune together mean ArgoCD is the only author: anything applied
+# by hand is reverted, anything deleted by hand comes back. That is the right
+# default and it has a cost that has to be named, because it is the cost an
+# incident responder pays -- `kubectl delete` does not contain an attacker whose
+# manifest is in Git. ArgoCD puts it back within the reconciliation interval.
+#
+# So containment must not require a merge. charts/platform/README.md carries the
+# procedure; the single action is to stop the application controller, because
+# nothing else in this platform reconciles Applications and therefore nothing
+# undoes it. The toggle below is the *reviewed* freeze that follows -- a pull
+# request, deliberately, since turning automation back on should be as visible
+# as turning it off.
 # ---------------------------------------------------------------------------
 syncPolicy:
   automated:
+    # False renders no `automated` block at all, which ArgoCD reads as manual
+    # sync only -- the same object `argocd app set --sync-policy none` produces.
+    # One line, every Application, in a commit a reviewer can see.
+    enabled: true
     prune: true
     # Reverts drift applied by hand. On a platform where the pipeline is the
     # only legitimate author, manual drift is either a mistake or an intrusion.
