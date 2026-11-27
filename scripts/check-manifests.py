@@ -155,22 +155,79 @@ def check_appproject(doc, report):
                 "into any registered cluster, not only this one."
             )
 
-    # The three kinds nothing in Git should create: credentials arrive through
-    # External Secrets, and cluster RBAC is the platform's, not an
-    # application's. Hard-coded rather than read from policy/, because there is
-    # no Gatekeeper constraint for it -- the AppProject *is* the control.
-    blacklisted = {
+    # Cluster RBAC. This check asserted the wrong thing in its first version,
+    # in the exact way the defect it was written for did: it required
+    # ClusterRole and ClusterRoleBinding to appear in
+    # `namespaceResourceBlacklist`. Those kinds are cluster-scoped, and ArgoCD
+    # resolves a cluster-scoped kind against the *cluster* lists -- so an entry
+    # in the namespace blacklist is never consulted for them. Demanding it was
+    # demanding a control that does nothing, which is worse than demanding
+    # nothing, because it reads in review as though the hole were closed.
+    #
+    # The real question is which project may create them at all. A project with
+    # no cluster-resource whitelist cannot, whatever any blacklist says; that is
+    # what is checked above. A project that must create them -- the add-ons do,
+    # because a controller with no ClusterRole cannot watch what it exists for
+    # -- cannot be protected by a list here at all, and is protected by the
+    # Gatekeeper constraint on roleRefs instead.
+    namespace_blacklist = {
         (entry.get("group", ""), entry.get("kind"))
         for entry in spec.get("namespaceResourceBlacklist") or []
     }
-    for group, kind in (("", "Secret"),
-                        ("rbac.authorization.k8s.io", "ClusterRole"),
-                        ("rbac.authorization.k8s.io", "ClusterRoleBinding")):
-        if (group, kind) not in blacklisted:
+    cluster_whitelist = {
+        (entry.get("group", ""), entry.get("kind"))
+        for entry in spec.get("clusterResourceWhitelist") or []
+    }
+    cluster_rbac = {
+        ("rbac.authorization.k8s.io", "ClusterRole"),
+        ("rbac.authorization.k8s.io", "ClusterRoleBinding"),
+    }
+    for group, kind in sorted(cluster_rbac & namespace_blacklist):
+        report(
+            f"AppProject/{name}: {kind} is listed in namespaceResourceBlacklist, where it has "
+            "no effect -- it is a cluster-scoped kind, so ArgoCD consults the cluster lists. "
+            "Remove it and rely on clusterResourceWhitelist, or blacklist it there."
+        )
+
+    # Secret, and only where a committed Secret would actually be aimed. A
+    # project that installs upstream charts cannot blacklist it: those charts
+    # ship Secrets of their own (a generated admin password, a webhook
+    # certificate placeholder), so the blacklist would not tighten the project,
+    # it would fail the install at its first sync. The control belongs on the
+    # projects that deploy this repository's own manifests, where credentials
+    # are supposed to arrive through External Secrets.
+    #
+    # "Owns no upstream charts" is read from the project's own cluster
+    # whitelist rather than from its name: a project that cannot create CRDs is
+    # not installing an operator.
+    #
+    # And a project can refuse Secret two ways round. ArgoCD supports either an
+    # allow-list or a deny-list per scope, and an allow-list that simply omits
+    # Secret refuses it *more* strongly than a blacklist does -- it also refuses
+    # every kind nobody thought to name. Checking only the blacklist would have
+    # reported a project using the stricter model as the one with the hole,
+    # which is how a gate teaches people to weaken a configuration to make it
+    # green.
+    namespace_whitelist = {
+        (entry.get("group", ""), entry.get("kind"))
+        for entry in spec.get("namespaceResourceWhitelist") or []
+    }
+    installs_upstream_charts = ("apiextensions.k8s.io", "CustomResourceDefinition") in cluster_whitelist
+
+    if namespace_whitelist:
+        if ("", "Secret") in namespace_whitelist:
             report(
-                f"AppProject/{name}: namespaceResourceBlacklist does not refuse {kind}. "
-                "A manifest in Git could then mint its own credentials or its own RBAC."
+                f"AppProject/{name}: namespaceResourceWhitelist permits Secret, so a manifest "
+                "in Git could mint its own credentials instead of taking them from External "
+                "Secrets. Remove it from the whitelist."
             )
+    elif not installs_upstream_charts and ("", "Secret") not in namespace_blacklist:
+        report(
+            f"AppProject/{name}: this project has no namespaceResourceWhitelist and its "
+            "blacklist does not refuse Secret, and it installs no upstream charts that would "
+            "need to ship one. A manifest in Git could then mint its own credentials instead "
+            "of taking them from External Secrets."
+        )
 
     if not spec.get("signatureKeys"):
         report(
