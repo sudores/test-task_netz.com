@@ -1,0 +1,216 @@
+# The SLOs, as rules the cluster evaluates rather than numbers in a document.
+#
+#   SLO1  checkout API availability >= 99.9% over a calendar month
+#   SLO2  checkout API P95 <= 300 ms
+#
+# Both are measured from the service's own metrics, which is the honest place to
+# say where this is weaker than the brief asks: the brief specifies P95 "at the
+# ingress", and the ALB's latency lives in CloudWatch, not here. Scraping it
+# needs a CloudWatch exporter, which is listed as a gap in dashboards.md. What
+# this measures instead is everything from the Go handler inwards -- so it
+# misses ALB queueing and TLS termination, and it is the number the service can
+# actually be held to today.
+#
+# 4xx is deliberately not an error. A merchant posting a malformed body is the
+# API working correctly, and counting it burns an error budget on somebody
+# else's bug. 5xx is ours.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: checkout-slo
+  labels:
+    app.kubernetes.io/part-of: zenith-platform
+spec:
+  groups:
+    # -----------------------------------------------------------------------
+    # Recording rules.
+    #
+    # The alerts below are expressed against these rather than against raw
+    # counters, for two reasons: the ratio is computed once instead of in six
+    # places where the six could disagree, and a dashboard and an alert that
+    # read the same series cannot tell you different things about the same
+    # minute -- which is the most expensive kind of confusion during an
+    # incident.
+    # -----------------------------------------------------------------------
+    - name: checkout.sli
+      interval: 30s
+      rules:
+        - record: checkout:request_rate5m
+          expr: sum(rate(http_requests_total{namespace="checkout"}[5m]))
+
+        - record: checkout:error_ratio5m
+          expr: |
+            sum(rate(http_requests_total{namespace="checkout",status="5xx"}[5m]))
+              /
+            clamp_min(sum(rate(http_requests_total{namespace="checkout"}[5m])), 1e-9)
+
+        - record: checkout:error_ratio30m
+          expr: |
+            sum(rate(http_requests_total{namespace="checkout",status="5xx"}[30m]))
+              /
+            clamp_min(sum(rate(http_requests_total{namespace="checkout"}[30m])), 1e-9)
+
+        - record: checkout:error_ratio1h
+          expr: |
+            sum(rate(http_requests_total{namespace="checkout",status="5xx"}[1h]))
+              /
+            clamp_min(sum(rate(http_requests_total{namespace="checkout"}[1h])), 1e-9)
+
+        - record: checkout:error_ratio6h
+          expr: |
+            sum(rate(http_requests_total{namespace="checkout",status="5xx"}[6h]))
+              /
+            clamp_min(sum(rate(http_requests_total{namespace="checkout"}[6h])), 1e-9)
+
+        # clamp_min on every denominator, because a quiet minute divides by zero
+        # and the result is NaN -- which compares false against every threshold.
+        # A division by zero in an SLI is an alert that silently never fires.
+
+        # P95 over the whole API, and per route. The objective is stated for the
+        # checkout path, so that one is recorded separately rather than being
+        # diluted by the probes.
+        - record: checkout:latency_p95_5m
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{namespace="checkout",route="POST /api/checkout"}[5m]))
+            )
+
+        # Error ratio per image digest. This is what makes a canary decision
+        # attributable: during a rollout both versions serve traffic, and an
+        # aggregate ratio cannot tell you which one is failing.
+        - record: checkout:error_ratio5m_by_digest
+          expr: |
+            sum by (digest) (rate(http_requests_total{namespace="checkout",status="5xx"}[5m]))
+              /
+            clamp_min(sum by (digest) (rate(http_requests_total{namespace="checkout"}[5m])), 1e-9)
+
+    # -----------------------------------------------------------------------
+    # Alerts.
+    # -----------------------------------------------------------------------
+    - name: checkout.slo
+      interval: 30s
+      rules:
+        # --- SLO1: the error budget -----------------------------------------
+        #
+        # Multi-window, multi-burn-rate, which is worth the extra rules: a
+        # single "error rate above X" alert either pages on a blip or sleeps
+        # through a slow bleed, and there is no threshold that does both.
+        #
+        # 99.9% monthly leaves 0.1% of requests as budget. A burn rate of 1 uses
+        # it exactly over the month; 14.4 uses it in roughly two days, so a
+        # sustained 1.44% error rate is worth waking somebody for. The short
+        # window alongside the long one is what stops a resolved incident from
+        # paging for another hour.
+        - alert: CheckoutErrorBudgetBurningFast
+          expr: |
+            checkout:error_ratio1h > (14.4 * 0.001)
+              and
+            checkout:error_ratio5m > (14.4 * 0.001)
+          for: 2m
+          labels:
+            severity: page
+            slo: availability
+          annotations:
+            summary: Checkout is burning its monthly error budget 14.4x too fast
+            description: >-
+              5xx rate is {{ $value | humanizePercentage }} over the last hour and still
+              elevated over the last five minutes. At this rate the 99.9% monthly
+              objective is exhausted in about two days.
+            runbook: ON-CALL.md#first-fifteen-minutes
+
+        - alert: CheckoutErrorBudgetBurningSlow
+          expr: |
+            checkout:error_ratio6h > (6 * 0.001)
+              and
+            checkout:error_ratio30m > (6 * 0.001)
+          for: 15m
+          labels:
+            severity: ticket
+            slo: availability
+          annotations:
+            summary: Checkout is burning its error budget 6x too fast
+            description: >-
+              Not an outage, and not sustainable: at {{ $value | humanizePercentage }} over
+              six hours the month's budget is gone in about five days. This is a
+              ticket rather than a page because it has been true for hours and will
+              still be true in the morning.
+            runbook: ON-CALL.md#first-fifteen-minutes
+
+        # --- The brief's explicit 5-minute threshold ------------------------
+        #
+        # Deliberately kept as its own alert rather than folded into the burn
+        # rate above. It is the same number the deploy health gate uses
+        # (scripts/healthgate.sh, 2%), so a change that would page somebody
+        # cannot pass a promotion gate -- the gate and the alert agree by
+        # construction, which they would not if one lived in a workflow and the
+        # other in somebody's head.
+        - alert: CheckoutErrorRateHigh
+          expr: checkout:error_ratio5m > 0.02
+          for: 5m
+          labels:
+            severity: page
+            slo: availability
+          annotations:
+            summary: Checkout 5xx rate above 2% for five minutes
+            description: >-
+              {{ $value | humanizePercentage }} of checkout requests are failing. If a
+              deploy is in flight, Argo Rollouts should already be aborting it; if not,
+              the one-command rollback is scripts/rollback.sh.
+            runbook: ON-CALL.md#first-fifteen-minutes
+
+        # --- SLO2: latency --------------------------------------------------
+        - alert: CheckoutLatencyP95High
+          expr: checkout:latency_p95_5m > 0.3
+          for: 10m
+          labels:
+            severity: page
+            slo: latency
+          annotations:
+            summary: Checkout P95 above the 300ms objective
+            description: >-
+              P95 is {{ $value }}s against a 300ms objective. The histogram has a bucket
+              boundary at exactly 0.3s so this is measured, not interpolated.
+            runbook: ON-CALL.md#first-fifteen-minutes
+
+        # --- The alert that makes the others trustworthy --------------------
+        #
+        # Every alert above divides by a request rate. If the scrape target
+        # disappears -- a broken ServiceMonitor, a renamed label, a crash-looping
+        # pod -- the numerator and denominator both vanish and every SLO alert
+        # goes quiet. Silence then means "healthy" and "blind" at the same time,
+        # and the two are indistinguishable without this.
+        - alert: CheckoutMetricsMissing
+          expr: absent(checkout:request_rate5m)
+          for: 10m
+          labels:
+            severity: page
+            slo: availability
+          annotations:
+            summary: No checkout metrics are being recorded
+            description: >-
+              The checkout SLIs have stopped reporting. Until this is fixed, every other
+              checkout alert is silent for the wrong reason.
+            runbook: ON-CALL.md#first-fifteen-minutes
+
+        # --- Canary-specific -------------------------------------------------
+        #
+        # Argo Rollouts aborts a canary on its own AnalysisTemplate, which is
+        # the fast path and the one that matters. This fires when a *promoted*
+        # digest is failing -- the case the canary analysis already finished and
+        # approved, which is exactly the case nobody is watching for.
+        - alert: CheckoutDigestFailing
+          expr: |
+            checkout:error_ratio5m_by_digest > 0.05
+              and on (digest) (sum by (digest) (rate(http_requests_total{namespace="checkout"}[5m])) > 0.2)
+          for: 5m
+          labels:
+            severity: page
+            slo: availability
+          annotations:
+            summary: Image {{ $labels.digest }} is failing more than 5% of requests
+            description: >-
+              Scoped by digest, so this names the image to roll back to rather than just
+              reporting that something is wrong. The traffic-rate condition keeps a
+              single failed request on a nearly idle digest from paging anyone.
+            runbook: ON-CALL.md#first-fifteen-minutes

@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: observability
+
+resources:
+  - slo-rules.yaml
+
+# The third alert the brief asks for -- a daily cost threshold -- is not here,
+# and not forgotten. It is an AWS Budget with a daily period in
+# tf/modules/guardrails, notifying an SNS topic, because the data it alerts on
+# is in Cost Explorer and not in this cluster. Putting a cost rule here would
+# mean first getting cost data into VictoriaMetrics, which is a second system to
+# run for an alert AWS already sends. The same guardrail also owns the SSM
+# parameter that pauses production deploys, which is the action the alert is
+# there to prompt.
