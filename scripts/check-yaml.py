@@ -28,7 +28,11 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("PyYAML is required: pip install pyyaml")
 
-SKIP_DIRS = {".git", ".terraform", "node_modules"}
+# `.claude` holds agent worktrees: complete checkouts of this repository. Being
+# listed in .gitignore does not help here, because this script walks the
+# filesystem rather than asking git what it tracks -- without this entry it
+# checked 326 files instead of 49, most of them the same files again.
+SKIP_DIRS = {".git", ".terraform", "node_modules", ".claude"}
 
 # Helm templates are Go templates that happen to end in .yaml; they are not
 # YAML until rendered. `helm template` in the validate workflow covers those.

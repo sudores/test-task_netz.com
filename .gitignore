@@ -27,3 +27,19 @@ crash.*.log
 .vscode/
 *.swp
 .DS_Store
+
+# ---------------------------------------------------------------------------
+# Nix. flake.lock is NOT ignored -- it is the input pin, committed on purpose
+# for the same reason as .terraform.lock.hcl above (see docs/nix.md).
+# ---------------------------------------------------------------------------
+.direnv/
+result
+result-*
+
+# Agent working directories. `.claude/worktrees/` holds complete checkouts of
+# this repository, so ignoring it is necessary but not sufficient: anything that
+# walks the tree still finds every file once per checkout. scripts/check-yaml.py
+# counted 326 YAML files instead of 49 for that reason, so the tree-walking
+# checks skip this directory by name as well -- being ignored by git is not a
+# property a script reading the filesystem can see.
+.claude/
