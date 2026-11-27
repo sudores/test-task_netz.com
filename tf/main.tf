@@ -60,6 +60,25 @@ locals {
     prod    = ["merchant-one.example"] # PLACEHOLDER
     staging = []
   }[local.env]
+
+  # Two names owned by the bootstrap stack (tf/s3_state), composed here rather
+  # than read from it.
+  #
+  # They cannot be read: the bootstrap stack has its own state, applied by a
+  # human before this one exists, and a remote state data source here would make
+  # every plan depend on reading another stack's state -- which is a read this
+  # stack's own deny boundary is designed to prevent. So the agreement is on the
+  # naming rule instead, exactly as tf/envs/*.hcl already agrees about the state
+  # bucket's name. Both parts are things this file already knows.
+  #
+  # The failure mode is honest and loud: a name that disagrees produces an
+  # AccessDenied or an EKS access entry for a principal that does not exist,
+  # during apply, not a control that silently covers nothing.
+  break_glass_role_name = "${local.prefix}-break-glass"
+  break_glass_role_arn  = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.break_glass_role_name}"
+
+  # No region in this one: the trail is multi-region with a single destination.
+  evidence_bucket_name = "${local.prefix}-cloudtrail-${data.aws_caller_identity.current.account_id}"
 }
 
 module "network" {
@@ -122,9 +141,21 @@ module "cluster" {
     }
   }
 
-  # The pipeline's own role, and nothing else. Humans reach the cluster through
-  # a break-glass role granted out of band, not from here.
-  admin_principal_arns = [module.cicd_identity.terraform_exec_role_arn]
+  # The pipeline's role and the break-glass role, which is a change of substance
+  # rather than an extra line: with the pipeline as the cluster's only
+  # administrator there was nobody who could notice a compromise and nobody who
+  # could revoke it, because the principal that would have to be revoked was the
+  # only one that could revoke anything. The second entry is a human identity,
+  # created by the bootstrap stack, which this stack cannot create or modify.
+  #
+  # Ordering: the role must exist before this applies, because EKS validates the
+  # principal of an access entry. It does, if the bootstrap stack ran first --
+  # which it must have, since this stack's state lives in a bucket that stack
+  # creates.
+  admin_principal_arns = [
+    module.cicd_identity.terraform_exec_role_arn,
+    local.break_glass_role_arn,
+  ]
 }
 
 module "registry" {
@@ -194,6 +225,14 @@ module "cicd_identity" {
   # only `*-tfstate-*`, so the record of who read the assets bucket was
   # deletable by the role most likely to want it deleted.
   append_only_bucket_names = [module.guardrails.log_bucket_name]
+
+  # The trail's bucket, which this stack does not own: every write and delete
+  # against it is denied to the pipeline's roles by name, so a trail the
+  # escalated role could erase is not what this platform has.
+  evidence_bucket_names = [local.evidence_bucket_name]
+
+  # The recovery identity, which no role this stack creates may modify.
+  protected_role_names = [local.break_glass_role_name]
 
   # Pending, and deliberately not papered over: this module now refuses
   # CreateRole for any role that does not carry

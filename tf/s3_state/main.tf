@@ -21,6 +21,19 @@
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
+# Resolves the session this stack is being applied with back to the identity
+# that aws:PrincipalArn will actually carry. It matters because a human applying
+# this stack is almost certainly using an assumed role, and
+# data.aws_caller_identity.current.arn is then the *session* ARN
+# (arn:aws:sts::...:assumed-role/Role/session) while every policy condition
+# below compares against the *role* ARN (arn:aws:iam::...:role/Role). Putting
+# the session ARN into a fence looks right, matches nothing, and locks out the
+# person who applied it -- which is the specific way a deny-by-default bucket
+# policy becomes an afternoon with AWS Support.
+data "aws_iam_session_context" "current" {
+  arn = data.aws_caller_identity.current.arn
+}
+
 locals {
   prefix = "zenith"
 
@@ -30,12 +43,46 @@ locals {
   bucket_name = "${local.prefix}-tfstate-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.name}"
   log_bucket  = "${local.bucket_name}-logs"
 
+  # The identities that may reach this account's own history -- its state and
+  # its audit trail -- and repair the controls protecting it. Everything else is
+  # fenced out by the bucket policies, including every role the platform stack
+  # creates and every role a compromised platform stack could create.
+  #
+  # Three entries, each earning its place:
+  #
+  #   the account root user -- not because it should be used, but because a
+  #   bucket policy that denies root is a bucket policy only AWS Support can
+  #   undo, and a fence whose own repair path is a support ticket is a fence
+  #   somebody will eventually remove entirely;
+  #
+  #   the principal applying this stack, resolved above, so that the apply which
+  #   writes the fence is not the apply that locks itself out;
+  #
+  #   the break-glass role, which is the identity this fence exists to leave a
+  #   door open for.
+  bootstrap_principal_arn = (
+    data.aws_iam_session_context.current.issuer_arn != ""
+    ? data.aws_iam_session_context.current.issuer_arn
+    : data.aws_caller_identity.current.arn
+  )
+
+  recovery_principal_arns = [
+    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root",
+    local.bootstrap_principal_arn,
+    aws_iam_role.break_glass.arn,
+  ]
+
+  # The trail bucket is read-only to the people who investigate and written only
+  # by CloudTrail, so its fence is the recovery set and nothing else. The state
+  # bucket's fence is wider, because the pipeline has to use it -- see below.
+  evidence_reader_arns = local.recovery_principal_arns
+
   # GOVERNANCE retention on every state version, and a lifecycle that expires
   # superseded versions well after it. The order matters: expiry shorter than
   # the lock window would fight the lock forever.
-  object_lock_days      = 7
-  noncurrent_keep_days  = 90
-  access_log_keep_days  = 365
+  object_lock_days     = 7
+  noncurrent_keep_days = 90
+  access_log_keep_days = 365
 
   # Break-glass fence for the bucket policy, deliberately empty on a first
   # apply.
