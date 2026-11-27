@@ -1,0 +1,60 @@
+# The grants nothing in Git may make.
+#
+# Cluster-wide, unlike every other constraint in this directory, and the reason
+# is the opposite of the reason the image constraints are scoped to `checkout`:
+# the image constraints are narrow because upstream charts would fail them. No
+# upstream chart in `charts/platform/values.yaml` binds `cluster-admin` or grants
+# anything to `system:authenticated`, so there is no breakage to trade against
+# and no reason to leave the rest of the cluster uncovered.
+#
+# `exemptBindings` is empty on purpose rather than absent: the day a legitimate
+# binding needs one of these, the exemption is a named entry in a reviewed
+# commit next to this comment, not a deleted constraint.
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sDeniedRoleRefs
+metadata:
+  name: no-cluster-admin-bindings
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: deny
+  match:
+    kinds:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        kinds: ["ClusterRoleBinding", "RoleBinding"]
+  parameters:
+    # Two names, and the shortness of the list is the considered part.
+    #
+    # `cluster-admin` is the built-in role with `*` on `*`, and `system:masters`
+    # is the group that bypasses authorisation entirely. Neither is referenced by
+    # any manifest in this repository, so denying them costs nothing.
+    #
+    # `admin` and `edit` are deliberately *not* here, although a RoleBinding to
+    # either grants read of every Secret in its namespace. Whether one of the six
+    # upstream add-on charts creates such a binding in its own namespace could
+    # not be established without rendering those charts, and the cost of being
+    # wrong is the platform failing to install -- a worse outcome than the one
+    # being guarded against. What covers the case that matters: the tenant
+    # project cannot create a RoleBinding at all, because the kind is absent from
+    # its namespaceResourceWhitelist, so nothing can be bound inside `checkout`
+    # from Git. Adding these two names is the right change to make once the
+    # add-ons have been rendered and checked.
+    deniedRoleRefs:
+      - cluster-admin
+      - system:masters
+
+    # A grant to one of these is a grant to everybody who can reach the API
+    # server, authenticated or not. There is no legitimate manifest in this
+    # repository that needs one.
+    deniedSubjects:
+      - kind: Group
+        name: system:authenticated
+      - kind: Group
+        name: system:unauthenticated
+      - kind: Group
+        name: system:anonymous
+      - kind: User
+        name: system:anonymous
+
+    exemptBindings: []

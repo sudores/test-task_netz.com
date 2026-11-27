@@ -11,7 +11,11 @@ resources:
   - templates/required-resources.yaml
   - templates/required-labels.yaml
   - templates/ratify-verified-images.yaml
+  - templates/denied-role-refs.yaml
+  - templates/externalsecret-remote-keys.yaml
   - constraints/checkout-images.yaml
   - constraints/checkout-resources.yaml
   - constraints/checkout-labels.yaml
   - constraints/checkout-signatures.yaml
+  - constraints/cluster-admin-bindings.yaml
+  - constraints/checkout-secret-paths.yaml
