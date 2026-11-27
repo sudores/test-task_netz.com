@@ -1,0 +1,75 @@
+# Images must carry a signature from this repository's deploy workflow.
+#
+# This is the constraint the whole supply chain exists to reach. Everything
+# upstream of it -- keyless signing in CI, the OIDC-pinned deploy role, the
+# digest-only promotion, Ratify's keyless trust policy -- is preparation. This is
+# where the cluster actually refuses to run something nobody signed.
+#
+# Gatekeeper asks Ratify through `external_data`, so there is one admission
+# webhook making one decision, rather than a second webhook with its own
+# failure modes and its own exemption list. The identity Ratify requires is in
+# gitops/platform/ratify/verifier.yaml.
+#
+# Two failure modes worth knowing about before this is switched on:
+#
+#   * If Ratify is unreachable, `external_data` returns errors and this
+#     constraint denies. That is correct, and it means Ratify is in the
+#     admission path for the checkout namespace -- which is why it runs on the
+#     protected node pool with the same reasoning as Gatekeeper itself.
+#   * Signature lookups are a registry round trip. Ratify caches them; without
+#     the cache a scale-out would rate-limit itself against ECR.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sratifyverifiedimages
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRatifyVerifiedImages
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sratifyverifiedimages
+
+        images[image] {
+          image := input.review.object.spec.containers[_].image
+        }
+
+        images[image] {
+          image := input.review.object.spec.initContainers[_].image
+        }
+
+        images[image] {
+          image := input.review.object.spec.template.spec.containers[_].image
+        }
+
+        images[image] {
+          image := input.review.object.spec.template.spec.initContainers[_].image
+        }
+
+        # The provider could not be reached, or returned a system-level error.
+        # Denying here is the fail-closed choice: an unverifiable image is
+        # treated exactly like an unsigned one.
+        violation[{"msg": msg}] {
+          response := external_data({"provider": "ratify-provider", "keys": [images[_]]})
+          err := response.system_error
+          err != ""
+          msg := sprintf("image verification is unavailable (%v); refusing to admit unverified images", [err])
+        }
+
+        violation[{"msg": msg}] {
+          response := external_data({"provider": "ratify-provider", "keys": [images[_]]})
+          err := response.errors[_]
+          msg := sprintf("image verification failed: %v", [err])
+        }
+
+        violation[{"msg": msg}] {
+          response := external_data({"provider": "ratify-provider", "keys": [images[_]]})
+          result := response.responses[_]
+          verification := result[1]
+          verification.isSuccess == false
+          msg := sprintf("image %v has no valid signature from this repository's deploy workflow: %v", [result[0], verification])
+        }

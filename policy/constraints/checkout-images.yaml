@@ -1,0 +1,57 @@
+# The image provenance constraints, scoped to the workload namespace.
+#
+# Both carry sync-wave 1 so they are applied after the ConstraintTemplates above
+# have created their CRDs, and SkipDryRunOnMissingResource so ArgoCD's dry run
+# on the very first sync does not fail for the same reason.
+#
+# enforcementAction is `deny`, not `dryrun`. A constraint in dryrun mode records
+# violations and admits them, which is the right way to introduce a constraint
+# to a cluster that already has workloads -- and the wrong default to leave
+# behind, because nobody reads the audit results. policy/README.md explains why
+# the scope is one namespace.
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRequiredImageDigest
+metadata:
+  name: checkout-images-by-digest
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: deny
+  match:
+    namespaces:
+      - checkout
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+      - apiGroups: ["apps"]
+        kinds: ["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet"]
+      - apiGroups: ["argoproj.io"]
+        kinds: ["Rollout"]
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sAllowedRepositories
+metadata:
+  name: checkout-images-from-ecr
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: deny
+  match:
+    namespaces:
+      - checkout
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+      - apiGroups: ["apps"]
+        kinds: ["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet"]
+      - apiGroups: ["argoproj.io"]
+        kinds: ["Rollout"]
+  parameters:
+    patterns:
+      # Any ECR registry, on this platform's repository path. Anchored at both
+      # ends: without the leading ^, `evil.example/123456789012.dkr.ecr...`
+      # would match.
+      - "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/zenith/[a-z0-9-]+@sha256:[0-9a-f]{64}$"

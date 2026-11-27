@@ -1,0 +1,55 @@
+# Images must be referenced by digest.
+#
+# A tag is a mutable pointer. Everything else in this platform -- the promotion
+# model, the signature verification, the rollback target, the claim that staging
+# and production run the same bytes -- assumes the image reference identifies
+# fixed content. This is the constraint that makes that assumption true at the
+# last possible moment, when a pod is actually being created.
+#
+# It is also the check that catches the thing no pipeline can: a manifest edited
+# by hand, or a pod created by a controller that was never reviewed.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequiredimagedigest
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequiredImageDigest
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequiredimagedigest
+
+        # Containers are extracted from both shapes on purpose: matching Pod is
+        # authoritative, because every workload eventually creates one, but
+        # matching the workload kind as well gives the feedback at the moment
+        # somebody applies a Rollout rather than minutes later in a pod event
+        # nobody is watching.
+        containers[c] {
+          c := input.review.object.spec.containers[_]
+        }
+
+        containers[c] {
+          c := input.review.object.spec.initContainers[_]
+        }
+
+        containers[c] {
+          c := input.review.object.spec.template.spec.containers[_]
+        }
+
+        containers[c] {
+          c := input.review.object.spec.template.spec.initContainers[_]
+        }
+
+        violation[{"msg": msg}] {
+          c := containers[_]
+          not contains(c.image, "@sha256:")
+          msg := sprintf(
+            "container %q references %q by tag; images must be referenced by digest, because a tag can be moved after it is reviewed",
+            [c.name, c.image],
+          )
+        }

@@ -1,0 +1,26 @@
+# Where Ratify looks for signatures.
+#
+# Ratify is not an admission controller. It is an external data provider that
+# Gatekeeper calls during admission -- "is this image signed, and by whom" --
+# and the answer is enforced by the constraint in policy/. Splitting it that way
+# is what lets one policy engine make every admission decision instead of two
+# webhooks with separate failure modes.
+#
+# The registry is ECR, in this cluster's own account, and Ratify authenticates
+# to it with the node's instance role rather than a stored credential. ECR is
+# the one registry where that works cleanly, which is a small argument for ECR
+# that is rarely made: there is no registry password anywhere in this platform.
+apiVersion: config.ratify.deislabs.io/v1beta1
+kind: Store
+metadata:
+  name: store-oras
+spec:
+  name: oras
+  parameters:
+    authProvider:
+      name: awsEcrBasic
+    # Signatures are small and are fetched on every admission decision for an
+    # image that is not already cached. The cache is what keeps a scale-out from
+    # rate-limiting itself against the registry.
+    cacheEnabled: true
+    ttl: 10

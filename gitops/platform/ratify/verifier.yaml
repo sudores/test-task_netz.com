@@ -1,0 +1,36 @@
+# What counts as a valid signature.
+#
+# Keyless cosign: there is no public key to distribute, because the identity in
+# the certificate *is* the verification. What this says, in words:
+#
+#   this image was signed by a GitHub Actions workflow named deploy.yml, in the
+#   zenith-ai/checkout-platform repository, with a token issued by GitHub's own
+#   OIDC provider
+#
+# That is a far more useful statement than "signed by a key somebody had",
+# because a key can be copied off a runner and this cannot: the certificate is
+# issued per job against a token that cannot be minted anywhere else.
+#
+# Together with the deploy role's trust policy, which pins the same workflow
+# file, the loop closes: only that workflow can publish to the registry, and
+# only that workflow's signature is accepted by the cluster.
+apiVersion: config.ratify.deislabs.io/v1beta1
+kind: Verifier
+metadata:
+  name: verifier-cosign
+spec:
+  name: cosign
+  artifactTypes: application/vnd.dev.cosign.artifact.sig.v1+json
+  parameters:
+    trustPolicies:
+      - name: default
+        version: 1.0.0
+        scopes:
+          - "*"
+        keyless:
+          certificateIdentity: https://github.com/zenith-ai/checkout-platform/.github/workflows/deploy.yml@refs/heads/main
+          certificateOIDCIssuer: https://token.actions.githubusercontent.com
+        # Verify the signature against the public Rekor log, so a signature has
+        # to have been published -- an attacker who steals a signing identity
+        # cannot use it invisibly.
+        tLogVerify: true

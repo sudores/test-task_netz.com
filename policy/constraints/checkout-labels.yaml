@@ -1,0 +1,28 @@
+# Ownership labels, on the workload objects rather than on pods.
+#
+# Pods are excluded deliberately: a pod's labels come from its workload's
+# template, so requiring them on the workload is the same check applied once
+# instead of on every replica -- and it keeps the rejection message pointing at
+# the object a human can actually edit.
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRequiredLabels
+metadata:
+  name: checkout-ownership-labels
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: deny
+  match:
+    namespaces:
+      - checkout
+    kinds:
+      - apiGroups: ["apps"]
+        kinds: ["Deployment", "StatefulSet", "DaemonSet"]
+      - apiGroups: ["argoproj.io"]
+        kinds: ["Rollout"]
+  parameters:
+    labels:
+      - app.kubernetes.io/name
+      - app.kubernetes.io/part-of
+      - zenith.ai/environment

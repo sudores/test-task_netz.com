@@ -1,0 +1,72 @@
+# Images must come from an ECR registry, on the path this platform publishes to.
+#
+# The pattern is a regex rather than a literal registry hostname, and that is a
+# considered choice: a literal would contain the account id, and account ids do
+# not belong in a public repository. So this accepts any ECR registry on the
+# `zenith/` path and relies on the signature constraint to decide *whose* image
+# it is -- which is the stronger check anyway. An attacker who can push to an
+# unrelated AWS account still cannot produce a signature from this repository's
+# deploy workflow.
+#
+# What it does buy: Docker Hub, GHCR, quay and a bare `nginx` are all refused
+# outright, at admission, regardless of what any manifest claims.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sallowedrepositories
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sAllowedRepositories
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            patterns:
+              description: Anchored regular expressions an image reference must match one of.
+              type: array
+              items:
+                type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sallowedrepositories
+
+        containers[c] {
+          c := input.review.object.spec.containers[_]
+        }
+
+        containers[c] {
+          c := input.review.object.spec.initContainers[_]
+        }
+
+        containers[c] {
+          c := input.review.object.spec.template.spec.containers[_]
+        }
+
+        containers[c] {
+          c := input.review.object.spec.template.spec.initContainers[_]
+        }
+
+        violation[{"msg": msg}] {
+          c := containers[_]
+          patterns := object.get(input.parameters, "patterns", [])
+
+          # An empty pattern list must deny, not allow. A constraint applied
+          # with its parameters accidentally blank should stop deployments, not
+          # silently stop enforcing.
+          not matches_any(c.image, patterns)
+
+          msg := sprintf(
+            "container %q references %q, which is not an allowed registry; allowed patterns: %v",
+            [c.name, c.image, patterns],
+          )
+        }
+
+        matches_any(image, patterns) {
+          pattern := patterns[_]
+          regex.match(pattern, image)
+        }

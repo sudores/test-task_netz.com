@@ -1,0 +1,27 @@
+# Signature verification.
+#
+# Scoped to Pod only, and that is the important detail: this is the check that
+# must not be bypassable. A constraint on Rollout alone would be satisfied by
+# the manifest ArgoCD applies and say nothing about the pod a controller creates
+# afterwards -- and the pod is what runs. Matching Pod means every path to
+# running a container goes through this, including a controller nobody reviewed
+# and a `kubectl run` from a laptop with a break-glass role.
+#
+# It is the last constraint to switch on and the first to be blamed: if CI stops
+# signing, nothing new starts in this namespace. That is the intended behaviour,
+# and ON-CALL.md carries the "admission is refusing everything" path.
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRatifyVerifiedImages
+metadata:
+  name: checkout-images-signed
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  enforcementAction: deny
+  match:
+    namespaces:
+      - checkout
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]

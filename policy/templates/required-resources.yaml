@@ -1,0 +1,55 @@
+# Every container must declare CPU and memory requests and limits.
+#
+# The LimitRange in gitops/platform/namespaces supplies defaults, so why reject?
+# Because a default is a guess, and a guess that is wrong is worse than a
+# failure: a container defaulted to 100m CPU that actually needs 1500m does not
+# fail, it is throttled -- and throttling presents as unexplained P95 latency,
+# which is the single most expensive symptom to debug.
+#
+# Requests and limits are also what make the cluster's capacity predictable.
+# Without requests the scheduler packs nodes as if the pods need nothing; without
+# memory limits one pod can take a node down and every pod on it with it.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequiredresources
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequiredResources
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequiredresources
+
+        containers[c] {
+          c := input.review.object.spec.containers[_]
+        }
+
+        containers[c] {
+          c := input.review.object.spec.template.spec.containers[_]
+        }
+
+        required := ["cpu", "memory"]
+
+        violation[{"msg": msg}] {
+          c := containers[_]
+          field := required[_]
+          not has_value(c, "requests", field)
+          msg := sprintf("container %q does not request %s", [c.name, field])
+        }
+
+        violation[{"msg": msg}] {
+          c := containers[_]
+          field := required[_]
+          not has_value(c, "limits", field)
+          msg := sprintf("container %q has no %s limit", [c.name, field])
+        }
+
+        has_value(container, section, field) {
+          value := container.resources[section][field]
+          value != ""
+        }

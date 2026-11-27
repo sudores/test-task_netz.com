@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Templates first, constraints second. The ordering that matters is the
+# sync-wave annotation on the resources themselves -- kustomize does not order
+# anything -- but listing them in the same order keeps the file honest about
+# what depends on what.
+resources:
+  - templates/required-image-digest.yaml
+  - templates/allowed-repositories.yaml
+  - templates/required-resources.yaml
+  - templates/required-labels.yaml
+  - templates/ratify-verified-images.yaml
+  - constraints/checkout-images.yaml
+  - constraints/checkout-resources.yaml
+  - constraints/checkout-labels.yaml
+  - constraints/checkout-signatures.yaml
