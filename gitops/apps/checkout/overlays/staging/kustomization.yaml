@@ -39,9 +39,40 @@ images:
 # re-deploy of the same manifest with a different digest would not restart
 # anything.
 configMapGenerator:
+  # Index 0, and it stays index 0. scripts/gitops-set-image.sh addresses
+  # .configMapGenerator[0] by index, so inserting an entry above this one would
+  # silently redirect the pipeline's digest write into another ConfigMap -- the
+  # deploy would report success and change nothing. New generators are appended.
   - name: image-identity
     literals:
       - IMAGE_DIGEST=sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+  # Which Host belongs to which merchant.
+  #
+  # The service binds a checkout to the merchant its Host header identifies: a
+  # hostname in TENANT_HOSTS is that merchant's and nobody else's, a hostname in
+  # SHARED_HOSTS serves all of them, and anything else gets 403 before the body
+  # is read -- as does a body claiming a different merchant than its Host.
+  #
+  # These values must match this overlay's ingress.yaml hosts character for
+  # character. They are not derived from it, and they cannot be: a
+  # configMapGenerator cannot read another resource. A mismatch is not a startup
+  # failure, it is 403 on every checkout through the host that was mistyped.
+  #
+  # A side effect worth having, and the only mitigation this repository has for
+  # the ALB being reachable directly: POST /api/checkout sent to the ALB's own
+  # DNS name now gets 403, because that name is in neither list. It does not
+  # help the other routes, and it is not a substitute for restricting the ALB to
+  # Cloudflare's ranges (README register).
+  - name: tenancy
+    literals:
+      # Both hosts this environment's Ingress asserts.
+      - SHARED_HOSTS=api.staging.zenith-ai.example,origin-api.staging.zenith-ai.example
+      # No TENANT_HOSTS. local.merchants in tf/main.tf is empty for staging, and
+      # deliberately so: issuing a certificate for a merchant's real domain from
+      # staging would contend with production for the same hostname. An absent
+      # list is the honest encoding of "this environment has no merchants" --
+      # SHARED_HOSTS alone still refuses an unknown Host.
 
 # Not disabled: the hash suffix is the mechanism above.
 generatorOptions:

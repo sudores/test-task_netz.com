@@ -25,10 +25,40 @@ spec:
     trustPolicies:
       - name: default
         version: 1.0.0
+        # One policy for every image Ratify is asked about. The narrowing is done
+        # by the Gatekeeper constraint instead (policy/constraints/
+        # checkout-signatures.yaml, matched on the checkout namespace), because
+        # it is the constraint that decides which pods are verified at all --
+        # upstream add-on images are never sent here.
         scopes:
           - "*"
         keyless:
+          # `certificateIdentity` is matched **literally**, not as a regular
+          # expression. That distinction is the whole of this block's security
+          # and it is invisible in the value, so: the field pair is
+          # certificateIdentity / certificateIdentityRegExp, mirroring cosign's
+          # own Subject / SubjectRegExp -- exact string comparison against the
+          # certificate's SAN for the first, `regexp.MatchString` for the second.
+          # The same split appears at the CLI as --certificate-identity versus
+          # --certificate-identity-regexp. So the unescaped dots below are dots,
+          # the absence of anchors is not a gap, and this string matches exactly
+          # one identity.
+          #
+          # Which makes the field choice load-bearing in a way a reviewer should
+          # know: moving this value to certificateIdentityRegExp without
+          # escaping and anchoring it would widen it to the same workflow at any
+          # ref -- a tag, a branch, a pull request merge ref -- because `@` would
+          # no longer be followed by an end anchor. Do not switch fields to "make
+          # it a pattern".
+          #
+          # The value is the SAN Fulcio issues for a job in this workflow: GitHub
+          # puts job_workflow_ref in the certificate's subject, which for
+          # deploy.yml called by ci.yml is deploy.yml at the caller's ref. On
+          # main that is refs/heads/main, which is also the only ref ci.yml
+          # deploys from.
           certificateIdentity: https://github.com/zenith-ai/checkout-platform/.github/workflows/deploy.yml@refs/heads/main
+          # Also exact. Without pinning the issuer, a certificate from any
+          # Fulcio-trusted OIDC provider carrying this subject would verify.
           certificateOIDCIssuer: https://token.actions.githubusercontent.com
         # Verify the signature against the public Rekor log, so a signature has
         # to have been published -- an attacker who steals a signing identity

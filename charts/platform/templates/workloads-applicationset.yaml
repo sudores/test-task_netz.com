@@ -48,7 +48,7 @@ spec:
       finalizers:
         - resources-finalizer.argocd.argoproj.io
     spec:
-      project: {{ .Values.project.name }}
+      project: {{ .Values.projects.tenants.name }}
 
       source:
         repoURL: {{ .Values.global.repoURL }}

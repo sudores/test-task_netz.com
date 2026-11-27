@@ -17,7 +17,34 @@ Resource-level waves order resources inside one application's sync, independentl
 of the application's own wave. That is what makes a two-stage CRD rollout work
 without splitting it into two applications.
 
-## Why everything is scoped to the `checkout` namespace
+## The two constraints that are not about images
+
+Most of this directory is supply chain: provenance, digests, signatures. Two are
+not, and they are here because they enforce things an ArgoCD AppProject
+structurally cannot.
+
+**`cluster-admin-bindings.yaml`** refuses a `ClusterRoleBinding` or
+`RoleBinding` that references `cluster-admin` or `system:masters`, and refuses
+granting anything to `system:authenticated`, `system:unauthenticated` or
+`system:anonymous`. An AppProject can say "this project may write
+ClusterRoleBindings" or "it may not"; it cannot say "it may write this one but
+not that one" — and the add-on charts all install ClusterRoleBindings, so the
+kind cannot simply be forbidden (`charts/platform/README.md` works through why).
+This is the check that reads the object instead of its kind. It is cluster-wide,
+unlike the image constraints, because no chart in `charts/platform/values.yaml`
+makes one of these grants, so there is no breakage to trade against.
+
+**`checkout-secret-paths.yaml`** limits which remote secret paths an
+`ExternalSecret` in `checkout` may name. External Secrets Operator is
+cluster-wide and holds one IRSA identity for the whole cluster, and that role can
+read every platform secret — `zenith-<env>/checkout` and
+`zenith-<env>/cloudflare` both. So an `ExternalSecret` is a request for any
+secret the operator can reach, and nothing else in the platform constrains which
+one. It also refuses `dataFrom.find`, which selects remote secrets by pattern and
+so cannot be checked against a path list, and refuses referencing a
+`ClusterSecretStore`.
+
+## Why the image constraints are scoped to the `checkout` namespace
 
 The image constraints — digest-only, allowed registries, signature verified —
 apply to `checkout` and nowhere else. That is a deliberate limitation, and the

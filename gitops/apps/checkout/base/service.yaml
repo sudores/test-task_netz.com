@@ -22,6 +22,19 @@ spec:
       port: 80
       targetPort: http
       protocol: TCP
+    # Scraped, not served. The Ingress backend names the `http` port, so adding
+    # this one puts nothing new in front of the ALB -- it exists so the
+    # VMServiceScrape has a named port to select, and it is on *both* Services
+    # for a specific reason: Rollouts injects a per-Service pod-template-hash
+    # selector, so a metrics port on the stable Service only would mean the
+    # canary's series disappear exactly while the analysis is judging it. The
+    # analysis would then measure nothing, and its isNaN conditions would fail
+    # the rollout -- the safe direction, but for the wrong reason and at the
+    # worst moment.
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+      protocol: TCP
 ---
 apiVersion: v1
 kind: Service
@@ -37,4 +50,17 @@ spec:
     - name: http
       port: 80
       targetPort: http
+      protocol: TCP
+    # Scraped, not served. The Ingress backend names the `http` port, so adding
+    # this one puts nothing new in front of the ALB -- it exists so the
+    # VMServiceScrape has a named port to select, and it is on *both* Services
+    # for a specific reason: Rollouts injects a per-Service pod-template-hash
+    # selector, so a metrics port on the stable Service only would mean the
+    # canary's series disappear exactly while the analysis is judging it. The
+    # analysis would then measure nothing, and its isNaN conditions would fail
+    # the rollout -- the safe direction, but for the wrong reason and at the
+    # worst moment.
+    - name: metrics
+      port: 9090
+      targetPort: metrics
       protocol: TCP

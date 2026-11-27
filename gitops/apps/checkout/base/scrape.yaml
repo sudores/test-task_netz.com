@@ -22,7 +22,15 @@ spec:
     - rollouts-pod-template-hash
 
   endpoints:
-    - port: http
+    # The Service port *name*, not a number -- `metrics`, which both Services
+    # expose on 9090. The service serves /metrics on its own listener and
+    # answers 404 for it on 8080, so pointing this at `http` produces no error
+    # anywhere: the scrape succeeds, returns nothing, and every SLI series is
+    # simply absent. The canary analysis then has nothing to query, which its
+    # isNaN conditions turn into a failed rollout rather than a passed one --
+    # but the symptom is "every deploy is rejected", which is a long way from
+    # the cause.
+    - port: metrics
       path: /metrics
       interval: 15s
       # Shorter than the interval, so a slow scrape is a gap rather than a

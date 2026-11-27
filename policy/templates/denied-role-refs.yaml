@@ -1,0 +1,113 @@
+# No binding may grant cluster-admin, and nothing may be granted to everyone.
+#
+# This is the constraint that stands where an AppProject cannot. The add-on
+# applications genuinely install ClusterRoles and ClusterRoleBindings --
+# Gatekeeper, External Secrets, Argo Rollouts, Ratify, trivy-operator and the
+# VictoriaMetrics stack all do -- so those kinds cannot be forbidden in
+# `charts/platform/values.yaml` without the platform failing to install. An
+# AppProject can only say "may this kind be written", never "may this particular
+# binding be written", and the dangerous object is one specific binding.
+#
+# So the check moves to admission, where the object's contents are visible:
+# `roleRef` and `subjects` are read, and a binding that confers cluster-admin or
+# confers anything on every authenticated user is refused regardless of which
+# application, pipeline or person applied it.
+#
+# Two properties worth being exact about:
+#
+#   * It is cluster-wide, with no namespace match. A RoleBinding to cluster-admin
+#     inside `checkout` reads that namespace's Secrets, so restricting this to
+#     one namespace would miss the case it exists for. Gatekeeper's
+#     exemptNamespaces still apply to the namespaced half (kube-system,
+#     gatekeeper-system); ClusterRoleBindings are cluster-scoped and are never
+#     exempt.
+#   * It adds no new availability coupling. Gatekeeper's webhook already runs
+#     with `validatingWebhookFailurePolicy: Fail` over every kind, so RBAC writes
+#     already fail when Gatekeeper is unhealthy. And `enableDeleteOperations` is
+#     false, so *removing* a binding is never blocked -- which is the direction
+#     an incident responder needs.
+#
+# What it does not do: it cannot read the ClusterRole a binding points at, so a
+# binding to a ClusterRole that happens to carry `*` on `*` passes. Naming such
+# a role is not expressible here without external data, and the honest answer is
+# that this refuses the named grants, not every equivalent one.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sdeniedrolerefs
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sDeniedRoleRefs
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            deniedRoleRefs:
+              description: Role names a binding may not reference, by `roleRef.name`.
+              type: array
+              items:
+                type: string
+            deniedSubjects:
+              description: Subjects nothing may be granted to. Matched on kind and name together.
+              type: array
+              items:
+                type: object
+                properties:
+                  kind:
+                    type: string
+                  name:
+                    type: string
+            exemptBindings:
+              description: Binding names this constraint does not apply to, by `metadata.name`.
+              type: array
+              items:
+                type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sdeniedrolerefs
+
+        denied_role_refs := object.get(input.parameters, "deniedRoleRefs", [])
+        denied_subjects := object.get(input.parameters, "deniedSubjects", [])
+        exempt_bindings := object.get(input.parameters, "exemptBindings", [])
+
+        # A constraint applied with its parameters accidentally blank must stop
+        # RBAC changes, not silently stop enforcing -- the same direction of
+        # failure as the empty pattern list in allowed-repositories.yaml. A
+        # denylist cannot fail closed on its own, so it is made to.
+        violation[{"msg": msg}] {
+          count(denied_role_refs) == 0
+          msg := "this constraint has no deniedRoleRefs, so it cannot say which bindings are refused; refusing the binding rather than enforcing nothing"
+        }
+
+        violation[{"msg": msg}] {
+          not exempt
+          ref := input.review.object.roleRef
+          ref.name == denied_role_refs[_]
+          msg := sprintf(
+            "%s %q references %s %q, which may not be granted from a manifest; add a narrower role instead",
+            [input.review.object.kind, name, ref.kind, ref.name],
+          )
+        }
+
+        violation[{"msg": msg}] {
+          not exempt
+          subject := input.review.object.subjects[_]
+          denied := denied_subjects[_]
+          subject.kind == denied.kind
+          subject.name == denied.name
+          msg := sprintf(
+            "%s %q grants %s %q, which is every caller rather than a principal",
+            [input.review.object.kind, name, subject.kind, subject.name],
+          )
+        }
+
+        exempt {
+          name == exempt_bindings[_]
+        }
+
+        name := object.get(input.review.object.metadata, "name", "<unnamed>")
