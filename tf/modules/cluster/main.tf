@@ -47,6 +47,38 @@ locals {
   tags = merge(var.tags, { Component = "cluster" })
 }
 
+# ---------------------------------------------------------------------------
+# Regional EBS encryption default
+#
+# The only hardening control in this module that reaches EKS Auto Mode nodes.
+# Auto Mode's launch templates are AWS's, so there is no volume declaration to
+# add `encrypted = true` to the way the managed node group below does it. What
+# can still be asserted is the default every CreateVolume call in the region
+# inherits, whoever makes it -- which covers Auto Mode node volumes, and
+# anything else that forgets.
+#
+# This is a per-account, per-region setting rather than a per-cluster one. It is
+# declared here anyway, for the same reason enhanced scanning is declared in
+# modules/registry: each environment is its own account
+# (docs/decisions/0004-state-in-each-account.md), so there is exactly one caller
+# per region and no second owner to fight over the value.
+#
+# Two honest limits. It does not re-encrypt volumes that already exist, so it
+# has to be true before the first node launches -- hence the depends_on below,
+# because Terraform would otherwise be free to create the cluster first. And it
+# selects the AWS-managed key for EBS, not a key whose policy we write: a
+# customer-managed default is a one-line addition (aws_ebs_default_kms_key) and
+# a key policy that Auto Mode's node role can use, which is a change to make
+# deliberately rather than as a side effect of this block. README.md says what
+# that would buy.
+# ---------------------------------------------------------------------------
+
+resource "aws_ebs_encryption_by_default" "this" {
+  count = var.enable_regional_ebs_encryption_default ? 1 : 0
+
+  enabled = true
+}
+
 module "eks" {
   # Pinned to the commit behind v21.30.2.
   source = "git::https://github.com/terraform-aws-modules/terraform-aws-eks.git?ref=25c846a384bc66d16cc801d2f851431deb38de5d" # v21.30.2
@@ -58,8 +90,17 @@ module "eks" {
   subnet_ids               = var.subnet_ids
   control_plane_subnet_ids = var.control_plane_subnet_ids
 
-  endpoint_private_access      = true
-  endpoint_public_access       = var.endpoint_public_access
+  endpoint_private_access = true
+  endpoint_public_access  = var.endpoint_public_access
+
+  # Passed through unconditionally, including when it is empty. Worth knowing
+  # why that is safe rather than assuming it: publicAccessCidrs is optional at
+  # the EKS API and an absent value means 0.0.0.0/0, so an empty list is not
+  # "deny all" -- it is "whatever EKS decides", which is everything. What makes
+  # it safe here is that the variable pair cannot be in that state: the
+  # validations refuse an enabled public endpoint with an empty list, so an
+  # empty list only ever reaches this line with the endpoint turned off, where
+  # it has no effect at all.
   endpoint_public_access_cidrs = var.public_access_cidrs
 
   enabled_log_types                      = var.log_types
@@ -106,6 +147,27 @@ module "eks" {
   # aws-load-balancer-controller Helm release and no EBS CSI add-on anywhere in
   # this repository: ingress is served by Auto Mode's eks-auto-alb IngressClass
   # and volumes by its built-in driver.
+  #
+  # WHAT THIS MODULE CANNOT HARDEN, SINCE AUTO MODE IS THE PRIMARY COMPUTE
+  # Auto Mode nodes launch from launch templates AWS owns and does not expose.
+  # There is no block_device_mappings, no metadata_options and no AMI choice for
+  # them, here or in the upstream module -- so everything the
+  # eks_managed_node_groups block below sets (IMDSv2, a one-hop metadata limit,
+  # encrypted gp3 on both Bottlerocket volumes) applies to the small tainted
+  # platform pool and to nothing else. Per
+  # docs/decisions/0002-auto-mode-over-karpenter.md that pool is the minority of
+  # the compute, so that block is the minority of the fleet's hardening, and
+  # saying otherwise would be the kind of coverage claim an audit exists to
+  # catch.
+  #
+  # Exactly two controls reach Auto Mode capacity from outside those launch
+  # templates:
+  #   - the regional EBS encryption default below, which applies to volumes
+  #     created by launch templates nobody here owns;
+  #   - a NodeClass/NodePool, which is a Kubernetes object and therefore
+  #     ArgoCD's to own, not Terraform's.
+  # README.md lists what is left unverified, how to read it off a live cluster,
+  # and what it leaves exposed if the reading comes back wrong.
   compute_config = {
     enabled    = true
     node_pools = var.auto_mode_node_pools
@@ -198,7 +260,9 @@ module "eks" {
       }
 
       # IMDSv2 only, one hop: a compromised container cannot curl the instance
-      # role's credentials out of the metadata service.
+      # role's credentials out of the metadata service. This covers the managed
+      # node group and only the managed node group -- see compute_config above
+      # for what that does and does not say about Auto Mode nodes.
       metadata_options = {
         http_endpoint               = "enabled"
         http_tokens                 = "required"
@@ -226,4 +290,12 @@ module "eks" {
   deletion_protection = var.deletion_protection
 
   tags = local.tags
+
+  # The regional encryption default has to be in place before the first node
+  # volume is created, and nothing else in this module gives Terraform a reason
+  # to order the two. Without this, a first apply can create the cluster, launch
+  # Auto Mode nodes and set the default afterwards -- leaving exactly the
+  # unencrypted volumes the setting exists to prevent, on the nodes that run
+  # everything.
+  depends_on = [aws_ebs_encryption_by_default.this]
 }

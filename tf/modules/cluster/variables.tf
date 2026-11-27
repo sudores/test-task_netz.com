@@ -35,21 +35,88 @@ variable "control_plane_subnet_ids" {
 }
 
 variable "endpoint_public_access" {
-  description = "Expose the Kubernetes API publicly. Authentication is IAM-only regardless; this controls reachability, not authorisation."
+  description = <<-EOT
+    Expose the Kubernetes API on the internet.
+
+    False by default, and that default is a posture rather than a tightened
+    number: with no public endpoint there is nothing on the internet to
+    authenticate to. Authentication is IAM-only either way, so this controls
+    reachability -- and reachability is exactly what a stolen session, a replay
+    of a leaked kubeconfig or a control-plane CVE needs. On this cluster the
+    only administrator is the pipeline's own role, which can create
+    cluster-admin anywhere, so "reachable but authenticated" is a thin thing to
+    be the outer boundary.
+
+    Turning it on is a deliberate act and cannot be a quiet one: the
+    validations on public_access_cidrs refuse public access with an empty or
+    internet-wide list. What a CI-only platform actually needs reachable, and
+    the two ways to keep this false, are in README.md.
+  EOT
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "public_access_cidrs" {
   description = <<-EOT
-    CIDRs allowed to reach the public endpoint. The default is open, which is a
-    real tradeoff rather than an oversight: GitHub-hosted runners have no stable
-    egress range to allowlist, and the only thing that needs API access is
-    terraform apply, because delivery is ArgoCD pulling. Narrowing this means
-    VPC-attached runners, which is the documented next step.
+    CIDRs allowed to reach the public endpoint, if it is enabled at all.
+
+    Empty by default, and empty is only safe because endpoint_public_access is
+    false by default. An empty list is NOT "deny everything" at the EKS API:
+    publicAccessCidrs is optional there and an absent value means 0.0.0.0/0, so
+    an empty allowlist beside an enabled public endpoint fails *open*. That trap
+    is why these two variables validate each other instead of each looking
+    reasonable alone.
+
+    There is also no honest allowlist to write for this platform. The only
+    principal that needs the Kubernetes API is terraform apply, for the two Helm
+    releases in modules/gitops -- delivery itself is ArgoCD pulling, from inside
+    the cluster. Terraform runs on GitHub-hosted runners
+    (docs/decisions/0009-github-hosted-runners.md), which have no stable egress
+    range: allowlisting GitHub's published Actions ranges would narrow "the
+    internet" to "anyone who can run a workflow on GitHub-hosted infrastructure",
+    which is not a boundary. README.md states the residual risk and the paths
+    that do not need this list at all.
   EOT
   type        = list(string)
-  default     = ["0.0.0.0/0"]
+  default     = []
+
+  validation {
+    # One regex rather than arithmetic on a split string, because a validation
+    # that itself errors on malformed input reports the wrong problem. /16 is
+    # the floor on purpose: anything wider is a region of the internet, not an
+    # allowlist, and a list that wide should be argued for as public access.
+    condition = alltrue([
+      for cidr in var.public_access_cidrs :
+      can(regex("^([0-9]{1,3}\\.){3}[0-9]{1,3}/(1[6-9]|2[0-9]|3[0-2])$", cidr))
+    ])
+    error_message = "Each entry must be an IPv4 CIDR between /16 and /32. EKS accepts no IPv6 here, and 0.0.0.0/0 is not an allowlist."
+  }
+
+  validation {
+    condition     = !var.endpoint_public_access || length(var.public_access_cidrs) > 0
+    error_message = "endpoint_public_access = true with no public_access_cidrs is the fail-open case: EKS reads an absent list as 0.0.0.0/0. Supply the ranges, or leave the public endpoint off."
+  }
+}
+
+variable "enable_regional_ebs_encryption_default" {
+  description = <<-EOT
+    Require EBS encryption by default for every volume created in this account
+    and region.
+
+    On by default, because it is the one control this module has over EKS Auto
+    Mode node volumes: those nodes launch from launch templates AWS owns, where
+    there is no `encrypted = true` to set. The managed node group declares its
+    own encryption explicitly and does not depend on this.
+
+    It is deliberately a wide setting, and it is wide in the safe direction --
+    the failure mode of "something in this account created an unencrypted
+    volume" is worse than the failure mode of "something in this account got
+    encryption it did not ask for". Turn it off only if the account already
+    manages this setting somewhere else, because two owners of one regional
+    toggle is drift with a 24-hour feedback loop.
+  EOT
+  type        = bool
+  default     = true
 }
 
 variable "auto_mode_node_pools" {
