@@ -1,0 +1,341 @@
+// Zenith checkout service -- the demo workload the platform exists to carry.
+//
+// Two deliberate properties, both of which exist to serve the pipeline rather
+// than the product:
+//
+//  1. The dependency graph is empty. Standard library only, so there is no
+//     go.sum, nothing to resolve at build time, and no third-party code in an
+//     artifact this platform signs and promises to have verified. The cost is
+//     the metrics endpoint below, which is written by hand in Prometheus'
+//     text exposition format instead of using client_golang.
+//
+//  2. It reports the digest it was built from. /version echoes the image
+//     digest baked in at build time, which is what lets CI gate a promotion
+//     on "the revision I just pushed is the one answering requests" without
+//     holding any cluster credentials -- it asks the question from outside,
+//     the same way a user would.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// The source revision is baked in with -ldflags at build time. Empty in a
+// local build, which is itself informative: an image that does not know which
+// commit produced it did not come from the pipeline.
+var buildRevision = ""
+
+// The image digest is *injected by the manifest*, not baked in, because an
+// image cannot contain its own digest -- adding it would change it. The GitOps
+// overlay sets this environment variable to the same digest it pins the image
+// to, which is what makes /version a real end-to-end check: it answers "the
+// manifest I committed is the manifest running", not "the binary thinks it is
+// the binary".
+var buildDigest = os.Getenv("IMAGE_DIGEST")
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	app := &server{log: log, metrics: newMetrics()}
+	app.ready.Store(true)
+
+	mux := http.NewServeMux()
+
+	// Liveness. Deliberately the cheapest possible answer: it must not touch a
+	// database, a cache or anything else that can be slow, because a liveness
+	// probe that depends on a dependency turns that dependency's latency into
+	// a restart loop across every pod at once.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	// Readiness. Separate from liveness because they answer different
+	// questions: "should I be killed" and "should I be sent traffic". This one
+	// flips to 503 the moment a shutdown starts, so the load balancer drains
+	// the pod before the listener closes.
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !app.ready.Load() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+
+	// What the promotion gate reads.
+	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"revision": buildRevision,
+			"digest":   buildDigest,
+		})
+	})
+
+	mux.HandleFunc("GET /metrics", app.metrics.serve)
+	mux.HandleFunc("POST /api/checkout", app.checkout)
+
+	addr := ":" + envOr("PORT", "8080")
+	srv := &http.Server{
+		Handler: app.instrument(mux),
+		Addr:    addr,
+
+		// Unbounded header and body reads are how a single slow client holds a
+		// goroutine open; these are the cheapest backstop there is.
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	// Drain on SIGTERM, which is what Kubernetes sends first.
+	//
+	// The sleep between "stop being ready" and "stop listening" is the part
+	// people leave out, and it is the reason for the 502s during an otherwise
+	// perfect rollout: endpoint removal is eventually consistent, so the load
+	// balancer keeps sending requests for a short while after the pod is
+	// terminating. Fail readiness, keep serving, then close.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		log.Info("shutdown signal received, failing readiness")
+		app.ready.Store(false)
+
+		time.Sleep(durationOr("DRAIN_DELAY", 5*time.Second))
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Error("graceful shutdown failed", "error", err)
+		}
+	}()
+
+	log.Info("listening", "addr", addr, "revision", buildRevision, "digest", buildDigest)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+	log.Info("stopped")
+}
+
+type server struct {
+	log     *slog.Logger
+	metrics *metrics
+	ready   atomic.Bool
+}
+
+type checkoutRequest struct {
+	MerchantID  string `json:"merchant_id"`
+	AmountCents int64  `json:"amount_cents"`
+	Currency    string `json:"currency"`
+}
+
+// The one business endpoint, enough to carry the SLOs in dashboards.md: it
+// validates, it can fail, and it has latency.
+func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
+	var req checkoutRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed request body"})
+		return
+	}
+
+	if req.MerchantID == "" || req.AmountCents <= 0 || len(req.Currency) != 3 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "merchant_id, amount_cents and a 3-letter currency are required"})
+		return
+	}
+
+	// Stands in for the work a real checkout does. Where the Postgres stub
+	// would be consumed: this is the call that would take a connection, write
+	// an intent row and commit.
+	time.Sleep(time.Duration(10+rand.IntN(40)) * time.Millisecond)
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"status":      "accepted",
+		"merchant_id": req.MerchantID,
+		"revision":    buildRevision,
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Metrics
+//
+// Hand-rolled, because of the no-dependencies rule above. Two series, which are
+// exactly the two the SLOs need: a counter by route and status class for
+// availability, and a histogram by route for the P95. Nothing else, so the
+// cardinality is bounded by the route table rather than by traffic.
+// ---------------------------------------------------------------------------
+
+type metrics struct {
+	mu      sync.Mutex
+	buckets []float64
+	counts  map[labels]uint64
+	hist    map[string][]uint64
+	sum     map[string]float64
+}
+
+type labels struct {
+	route  string
+	status string
+}
+
+func newMetrics() *metrics {
+	return &metrics{
+		// Chosen around the 300 ms P95 objective, so the bucket boundary the
+		// SLO is measured at actually exists. A histogram whose buckets
+		// straddle the objective cannot answer the question it was added for.
+		buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2.5, 5},
+		counts:  map[labels]uint64{},
+		hist:    map[string][]uint64{},
+		sum:     map[string]float64{},
+	}
+}
+
+func (m *metrics) observe(route, status string, seconds float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.counts[labels{route: route, status: status}]++
+
+	if _, ok := m.hist[route]; !ok {
+		m.hist[route] = make([]uint64, len(m.buckets)+1)
+	}
+	i := 0
+	for i < len(m.buckets) && seconds > m.buckets[i] {
+		i++
+	}
+	m.hist[route][i]++
+	m.sum[route] += seconds
+}
+
+func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+
+	fmt.Fprint(w, "# HELP http_requests_total Requests by route and status class.\n# TYPE http_requests_total counter\n")
+	for l, v := range m.counts {
+		fmt.Fprintf(w, "http_requests_total{route=%q,status=%q}%s %d\n", l.route, l.status, buildLabel(), v)
+	}
+
+	fmt.Fprint(w, "# HELP http_request_duration_seconds Request duration by route.\n# TYPE http_request_duration_seconds histogram\n")
+	for route, counts := range m.hist {
+		var cumulative uint64
+		for i, b := range m.buckets {
+			cumulative += counts[i]
+			fmt.Fprintf(w, "http_request_duration_seconds_bucket{route=%q,le=%q} %d\n", route, strconv.FormatFloat(b, 'g', -1, 64), cumulative)
+		}
+		cumulative += counts[len(counts)-1]
+		fmt.Fprintf(w, "http_request_duration_seconds_bucket{route=%q,le=\"+Inf\"} %d\n", route, cumulative)
+		fmt.Fprintf(w, "http_request_duration_seconds_sum{route=%q} %g\n", route, m.sum[route])
+		fmt.Fprintf(w, "http_request_duration_seconds_count{route=%q} %d\n", route, cumulative)
+	}
+}
+
+// The build digest travels on the request counter as a label so an error rate
+// can be attributed to a specific image during a canary -- which is what makes
+// an automated rollback decision defensible rather than a guess.
+func buildLabel() string {
+	if buildDigest == "" {
+		return ""
+	}
+	return fmt.Sprintf(",digest=%q", buildDigest)
+}
+
+func (s *server) instrument(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
+
+		// Response headers set here rather than at the edge.
+		//
+		// Cloudflare could add them, and for a browser-facing app it also
+		// should -- but an API whose security posture depends on a proxy is an
+		// API that loses it the moment someone reaches the origin directly, or
+		// port-forwards to the pod, or runs it in staging where there is no
+		// WAF. These are four lines; they belong with the thing they protect.
+		//
+		// The DAST job in .github/workflows/validate.yml checks for exactly
+		// these, which is why they are worth stating as code: the scanner
+		// enforces them on every pull request.
+		h := rec.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		// This service renders no HTML and loads nothing, so the honest policy
+		// is "nothing is allowed", not a list of allowed sources.
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		// A checkout response is per-request by definition; a cached one is a
+		// wrong one.
+		h.Set("Cache-Control", "no-store")
+
+		next.ServeHTTP(rec, r)
+
+		elapsed := time.Since(start)
+
+		// r.Pattern, not r.URL.Path: the matched route is a bounded set, the
+		// path is not. Using the path here is the standard way to blow up a
+		// metrics backend with an unbounded label.
+		route := r.Pattern
+		if route == "" {
+			route = "unmatched"
+		}
+
+		status := fmt.Sprintf("%dxx", rec.status/100)
+		s.metrics.observe(route, status, elapsed.Seconds())
+
+		// The probes are quiet; everything else is logged once, structured.
+		if route != "GET /healthz" && route != "GET /readyz" && route != "GET /metrics" {
+			s.log.Info("request",
+				"method", r.Method,
+				"route", route,
+				"status", rec.status,
+				"duration_ms", elapsed.Milliseconds(),
+			)
+		}
+	})
+}
+
+type recorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *recorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func writeJSON(w http.ResponseWriter, code int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func durationOr(key string, fallback time.Duration) time.Duration {
+	if v := os.Getenv(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return fallback
+}

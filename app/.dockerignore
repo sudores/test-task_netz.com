@@ -1,0 +1,8 @@
+# The build context is this directory only (see docs/part3-pipeline-debug.md:
+# the broken pipeline's second root cause was building from the repository root,
+# where there is no Dockerfile). Keeping the context small is also what makes
+# the build cache useful: a change to a doc elsewhere in the repo cannot
+# invalidate it.
+Dockerfile
+.dockerignore
+*_test.go

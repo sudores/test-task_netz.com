@@ -1,0 +1,47 @@
+# ---------------------------------------------------------------------------
+# golangci-lint, deliberately small.
+#
+# A linter configuration that enables everything produces a wall of findings
+# nobody reads, and the first response to a wall of findings is to turn the
+# linter off. So: the standard set, plus four that catch classes of bug this
+# service can actually have, plus gosec because an HTTP service that handles
+# payment-shaped input should have its obvious security smells caught in
+# seconds rather than waiting for the CodeQL job.
+# ---------------------------------------------------------------------------
+
+version: "2"
+
+linters:
+  default: standard
+
+  enable:
+    # An unclosed response body is a file-descriptor leak that only shows up
+    # under load -- which is to say, in production.
+    - bodyclose
+    # Comparing errors with == instead of errors.Is is the bug that survives
+    # every refactor of a wrapped error.
+    - errorlint
+    # Security smells: unchecked errors on security-relevant calls, unsafe
+    # integer conversions, weak randomness, hardcoded credentials.
+    - gosec
+    - unconvert
+    - misspell
+
+  exclusions:
+    rules:
+      # G404 is "do not use math/rand for security". The one use of it here is
+      # the simulated work in the checkout handler, which stands in for a
+      # database round trip; nothing security-relevant depends on it. Stated
+      # here rather than with a //nolint comment so the exception is in one
+      # reviewable place instead of scattered through the code.
+      - linters: [gosec]
+        text: "G404"
+        path: main\.go
+
+      # Tests assert on behaviour and are allowed to be blunt.
+      - linters: [gosec, bodyclose]
+        path: _test\.go
+
+formatters:
+  enable:
+    - gofmt
