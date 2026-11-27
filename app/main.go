@@ -161,6 +161,21 @@ type checkoutRequest struct {
 }
 
 const (
+	// Why an upper bound exists at all: an int64 of cents reaches 92
+	// quadrillion, and a value anywhere near that is never an order. It is a
+	// probe, an overflow in a caller, or a currency confusion -- yen has no
+	// minor unit, so a yen amount sent as cents is a hundred times too big. An
+	// explicit ceiling turns all three into a 422 here instead of a number some
+	// downstream ledger has to survive.
+	//
+	// 100,000,000 cents is 1,000,000.00 in a two-decimal currency: far above
+	// any plausible single checkout and far below anything that can overflow a
+	// sum of them. A real service would read this from the merchant's
+	// configured limits; there is no merchant directory here, so it is one
+	// constant, and the number is stated rather than implied.
+	amountCentsMin int64 = 1
+	amountCentsMax int64 = 100_000_000
+
 	// A merchant id is compared, logged and echoed back. Bounding it bounds all
 	// three; an unbounded free-text field in a money path is a 64 KiB log line
 	// waiting to be written.
@@ -207,8 +222,15 @@ func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !validMerchantID(req.MerchantID) || req.AmountCents <= 0 || len(req.Currency) != 3 {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "merchant_id, amount_cents and a 3-letter currency are required"})
+	switch {
+	case !validMerchantID(req.MerchantID):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": fmt.Sprintf("merchant_id must be 1 to %d characters of [A-Za-z0-9._-]", merchantIDMaxLen)})
+		return
+	case req.AmountCents < amountCentsMin || req.AmountCents > amountCentsMax:
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": fmt.Sprintf("amount_cents must be an integer between %d and %d", amountCentsMin, amountCentsMax)})
+		return
+	case !validCurrency(req.Currency):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "currency must be three uppercase letters, as in EUR"})
 		return
 	}
 
@@ -254,6 +276,24 @@ func validMerchantID(id string) bool {
 		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
 		case c == '-', c == '_', c == '.':
 		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Three uppercase ASCII letters, which is the shape of an ISO 4217 code and
+// deliberately not described as a check that the code exists -- that needs a
+// table, and the merchant's configured currencies, neither of which is here.
+//
+// The check this replaces was len(currency) != 3, which counts bytes: a single
+// three-byte rune such as the euro sign passed it, and so did "e1!".
+func validCurrency(currency string) bool {
+	if len(currency) != 3 {
+		return false
+	}
+	for _, c := range []byte(currency) {
+		if c < 'A' || c > 'Z' {
 			return false
 		}
 	}

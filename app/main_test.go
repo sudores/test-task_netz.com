@@ -95,6 +95,14 @@ func TestCheckoutValidates(t *testing.T) {
 		{"no merchant", `{"amount_cents":1250,"currency":"EUR"}`, http.StatusUnprocessableEntity},
 		{"zero amount", `{"merchant_id":"m-1","amount_cents":0,"currency":"EUR"}`, http.StatusUnprocessableEntity},
 		{"bad currency", `{"merchant_id":"m-1","amount_cents":1250,"currency":"EURO"}`, http.StatusUnprocessableEntity},
+
+		// len(currency) != 3 counted bytes, so both of these used to be
+		// accepted: a lower-case code, and a single three-byte rune.
+		{"lower case currency", `{"merchant_id":"m-1","amount_cents":1250,"currency":"eur"}`, http.StatusUnprocessableEntity},
+		{"three-byte currency", `{"merchant_id":"m-1","amount_cents":1250,"currency":"€"}`, http.StatusUnprocessableEntity},
+
+		// A merchant id is echoed back and logged, so its length is bounded.
+		{"merchant id too long", fmt.Sprintf(`{"merchant_id":%q,"amount_cents":1250,"currency":"EUR"}`, strings.Repeat("m", merchantIDMaxLen+1)), http.StatusUnprocessableEntity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -112,6 +120,42 @@ func TestCheckoutValidates(t *testing.T) {
 				if body["status"] != "accepted" {
 					t.Fatalf("status = %v, want accepted", body["status"])
 				}
+			}
+		})
+	}
+}
+
+// An amount is an int64 of cents, which reaches 92 quadrillion. Every value
+// below is one a caller has actually sent to a payments API at some point: the
+// sentinel maximum, the off-by-one above the ceiling, the overflow, and the
+// fraction from a float that was rounded on the way out.
+func TestCheckoutBoundsTheAmount(t *testing.T) {
+	_, h := newTestServer(t)
+
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"one cent", `{"merchant_id":"m-1","amount_cents":1,"currency":"EUR"}`, http.StatusCreated},
+		{"at the ceiling", fmt.Sprintf(`{"merchant_id":"m-1","amount_cents":%d,"currency":"EUR"}`, amountCentsMax), http.StatusCreated},
+		{"over the ceiling", fmt.Sprintf(`{"merchant_id":"m-1","amount_cents":%d,"currency":"EUR"}`, amountCentsMax+1), http.StatusUnprocessableEntity},
+		{"int64 max", `{"merchant_id":"m-1","amount_cents":9223372036854775807,"currency":"EUR"}`, http.StatusUnprocessableEntity},
+		{"negative", `{"merchant_id":"m-1","amount_cents":-1,"currency":"EUR"}`, http.StatusUnprocessableEntity},
+		{"zero", `{"merchant_id":"m-1","amount_cents":0,"currency":"EUR"}`, http.StatusUnprocessableEntity},
+
+		// Both of these fail to decode into an int64 at all, which is a 400
+		// rather than a 422: the body is malformed for this schema, not merely
+		// unacceptable.
+		{"overflows int64", `{"merchant_id":"m-1","amount_cents":9223372036854775808,"currency":"EUR"}`, http.StatusBadRequest},
+		{"fractional cents", `{"merchant_id":"m-1","amount_cents":12.5,"currency":"EUR"}`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/checkout", strings.NewReader(tc.body)))
+
+			if rec.Code != tc.want {
+				t.Fatalf("POST /api/checkout with %s = %d, want %d", tc.name, rec.Code, tc.want)
 			}
 		})
 	}
