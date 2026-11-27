@@ -75,47 +75,112 @@ GitHub does not warn, and the pull request goes green because the required conte
 reports. Both ends carry a comment saying so. If a check ever appears to have stopped running, this
 is the first thing to look at.
 
+`main-push-policy.yml` contributes no required check either, for a reason worth stating because the
+mistake is tempting: it runs on `push` to main only, so it would never report on a pull request — and
+a required context that cannot report does not gate anything, it blocks every merge forever. Its
+failures are visible on main's commit list, which is where the thing it watches for happens.
+
 `ci.yml` contributes no required checks, because it does not run on pull requests at all
 (main and tags only). The artifact a pull request would produce is still built and scanned — by
 `validate.yml`, through the same composite action — so "it builds and the scan is clean" is enforced
 without ever running the deploy workflow on unreviewed code.
 
-### The bypass actor, and the honest gap
+### The bypass actor: the decision, and the residual risk
 
-`bypass_actors` is **empty in this file**, and that is a decision rather than an omission.
+The pipeline commits an image digest to `gitops/apps/checkout/overlays/<env>/` on main
+(`deploy.yml` → `scripts/gitops-set-image.sh`, and `rollback.yml` on the way back out). main requires
+a reviewed pull request and the pipeline does not open one, so with `bypass_actors` empty **every
+deploy and every rollback fails** — the Contents API returns 409 "Changes must be made through a pull
+request". That is not a theoretical gap: it is the whole pipeline, and the recovery path with it.
 
-The pipeline needs to commit an image digest to `gitops/apps/checkout/overlays/<env>/` on main
-(`deploy.yml` → `scripts/gitops-set-image.sh`). With the ruleset as committed, that commit is
-refused, because main requires a reviewed pull request and the pipeline does not open one.
+This file now carries the bypass:
 
-So one of two things has to happen, deliberately:
+```json
+{ "actor_id": "PLACEHOLDER", "actor_type": "Integration", "bypass_mode": "always" }
+```
 
-1. **Add the GitHub Actions app as a bypass actor.** Its integration id is per-installation and is
-   not written here because it would be a number nobody could verify in review. Resolve it, then
-   add an entry of the form
-   `{"actor_id": <id>, "actor_type": "Integration", "bypass_mode": "always"}`.
+`actor_id` is the GitHub Actions app's installation id on this repository, which is per-installation
+and therefore cannot be written down here honestly. It is left as the string `PLACEHOLDER`
+deliberately, so that applying the ruleset fails with a type error rather than silently installing a
+bypass for an integration id nobody checked. Resolve it against the repository and substitute it:
 
-   The cost, stated plainly: **a bypass is all-or-nothing.** GitHub cannot express "this actor may
-   only commit to `gitops/apps/**/overlays/**`" — so the Actions app would also be able to bypass
-   `required_signatures` and the review requirement for *any* path. What stands in for the
-   restriction we cannot express:
+```bash
+gh api "/repos/$OWNER/$REPO/installations" \
+  --jq '.installations[] | select(.app_slug == "github-actions") | .id'
+```
 
-   - the promote job's token can only write, and holds no cloud credentials;
-   - `scripts/gitops-set-image.sh` touches exactly one file and refuses anything that is not a
-     digest;
-   - `commit-signatures.yml` runs on **pushes to main as well as pull requests**, so a commit that
-     bypassed the platform's signature rule is still checked — which is the reason that workflow
-     exists alongside a rule that looks like it makes it redundant;
-   - `/.github/` and `/scripts/` need a security review to change (CODEOWNERS).
+`bypass_mode` is `always` rather than `pull_request`, because the thing being allowed *is* a push
+that is not a pull request. There is no narrower mode that does this.
 
-   All of that is detective. None of it is preventive. It is written down here rather than
-   discovered.
+#### What this costs, precisely
 
-2. **Split the GitOps manifests into their own repository.** Then the pipeline's write access is to
-   a repository that contains no workflows, no Terraform and no application code, and the bypass
-   stops being a hole because there is nothing else in that repository to reach. This is the right
-   answer and the one to take the moment there is a second service; it is listed in the README's
-   register as a known gap.
+**A bypass is all-or-nothing, and a bypass cannot be scoped to a path.** GitHub has no way to express
+"this actor may write only under `gitops/apps/**/overlays/**`". So the entry above means: the GitHub
+Actions app may push anything, anywhere in this repository, to main — bypassing the review
+requirement, the code-owner requirement, the required status checks and `required_signatures` — and
+main is what ArgoCD reconciles, with `selfHeal: true`.
+
+Concretely, the residual risk is: **any workflow in this repository that is granted
+`contents: write` can write arbitrary content to main and have it deployed, with no review.** Three
+jobs have that grant today (`promote` and `confirm` in `deploy.yml`, `revert` in `rollback.yml`), and
+adding a fourth is a one-line diff in a workflow file.
+
+#### What stands in for the restriction GitHub cannot express
+
+Each of these is real, and none of them is prevention:
+
+| Control | What it catches | What it misses |
+| --- | --- | --- |
+| `scripts/lib.sh` → `assert_writable_path` | both committing scripts refuse any path outside `gitops/apps/*/overlays/{staging,prod}/{kustomization.yaml,known-good.json}`, anchored so no argument can walk out with `..` | a workflow with `contents: write` does not have to call those scripts |
+| `main-push-policy.yml` | a push to main whose **committer** is the Actions app and whose diff leaves those paths; and any commit on main committed by neither GitHub (a squash merge) nor the pipeline | it runs *after* the push, and ArgoCD may have synced already |
+| `commit-signatures.yml` on `push: main` | a commit on main that is unsigned or committed by an account outside `.github/allowed-signers`, including one that bypassed the platform's `required_signatures` rule | same: after the fact |
+| CODEOWNERS on `/.github/` and `/scripts/` | the diff that would add a fourth job with `contents: write`, or widen the path allow-list | **nothing, today** — the teams it names do not exist, and GitHub silently ignores an unknown team. See the `codeowners` job in `validate.yml`; closing that is a prerequisite for this bypass being defensible at all |
+| no AWS credentials in the writing jobs | a compromised write token cannot also touch infrastructure | nothing about what it can write |
+
+The two detective checks are deliberately keyed on the **committer**, not the author: GitHub derives
+the author from an email address that `git commit --author` sets to anything, so a check keyed on the
+author is a check an attacker can satisfy by typing a flag. That bug was real in this repository and
+is fixed in `commit-signatures.yml`.
+
+#### What was rejected, and why
+
+- **A deploy key as the bypass identity instead of the Actions app.** Rulesets accept
+  `actor_type: "DeployKey"`, and it would separate "the thing that may push to main" from "every
+  workflow's `GITHUB_TOKEN`". It was rejected because a deploy key pushes over Git, and commits made
+  over Git are signed by whoever holds the key — not by GitHub. The entire design depends on the
+  promotion commit being created through the Contents API so that it carries GitHub's web-flow
+  signature, which is what the ArgoCD AppProject's `signatureKeys` check verifies against, with a
+  trust root that is not GitHub's ruleset. A deploy key would mean either an unsigned commit ArgoCD
+  refuses to sync, or a signing key on a runner — a private key to store, rotate and leak, which is
+  the thing this platform does not have anywhere.
+- **A dedicated GitHub App for the deploy commit.** This is the next-best option and it is genuinely
+  better: its commits are still API commits and therefore still web-flow signed, and the bypass would
+  name an identity that only the promote jobs can authenticate as. It was not taken because
+  authenticating as an App needs its private key as a secret, and a repository secret is readable by
+  any job that declares the environment holding it — so the narrowing is real but smaller than it
+  looks, and it buys it at the cost of the one long-lived credential this platform currently does not
+  have. Worth revisiting the moment there is a second writer.
+- **Pointing ArgoCD at an unprotected branch** (`targetRevision: deploy`) so that main needs no
+  bypass at all. It relocates the hole and makes it bigger: a branch with no pull-request rule is
+  writable by *every* account with repository write access, not only by the Actions app, and ArgoCD
+  would reconcile it with `selfHeal`. The bypass is strictly tighter against humans.
+- **Having the pipeline open a pull request and auto-merge it.** `required_approving_review_count: 1`
+  with `require_code_owner_review` cannot be satisfied by Actions: GitHub does not let the Actions app
+  approve a pull request. Auto-merge would simply never fire.
+
+#### The preventive answer, and when to take it
+
+**Split the GitOps manifests into their own repository.** The pipeline's write access is then to a
+repository that contains no workflows, no Terraform and no application code, and the bypass stops
+being a hole because there is nothing else in that repository to reach. The path allow-list and
+`main-push-policy.yml` both become redundant rather than load-bearing, which is the sign that it is
+the right shape.
+
+It is not done here because it is not a change to this repository: it is a second repository, a
+second ruleset, ArgoCD's `repoURL` in `charts/platform/values.yaml`, a second `sourceRepos` entry in
+the AppProject, and credentials for ArgoCD to read it. That is the first thing to do the moment there
+is a second service — or the moment anything other than the two promotion jobs needs
+`contents: write`.
 
 ## `release-tags.json`
 

@@ -51,6 +51,14 @@ case "${digest}" in
   *) echo "refusing to deploy '${digest}': promotion is by digest only" >&2; exit 2 ;;
 esac
 
+# The environment arrives as an argument and is pasted into a path, so it is
+# checked rather than trusted: this runs with a token that can write to a
+# protected branch, and "gitops/apps/checkout/overlays/../../../.github/..."
+# is a path the Contents API would happily normalise into somewhere else.
+# Today's callers pass a literal or a `choice` input, which is exactly the
+# state in which a check like this is cheap to add.
+assert_writable_path "${path}"
+
 workdir="$(mktemp -d)"
 trap 'rm -rf "${workdir}"' EXIT
 

@@ -20,7 +20,24 @@
 # signed with GitHub's web-flow key and this account is the committer.
 github-actions[bot]
 
-# Humans. PLACEHOLDER -- replace with the real platform team logins. An empty
+# GitHub itself, as the committer of the commits it creates on somebody else's
+# behalf. This is not optional and it is not a loosening: a squash merge -- the
+# only merge method main allows -- produces a commit authored by the pull
+# request's author and committed by `web-flow <noreply@github.com>`, so the
+# push-to-main run of commit-signatures.yml sees web-flow as the committer of
+# every merge. Without this line, every merge to main would fail the check.
+#
+# What allow-listing it does and does not mean, since it is the one entry that
+# is not a key somebody controls: it means "GitHub created this commit", which
+# requires write access to this repository through the API or the web UI. For
+# main that is already governed by the ruleset -- a pull request, a code-owner
+# review and the status checks -- so the control for a web-flow commit is the
+# ruleset, not this file. The entries below are the ones this file is really
+# about: accounts whose own registered keys may sign a commit locally.
+web-flow
+
+# Humans, who sign with their own keys. PLACEHOLDER -- replace with the real
+# platform team logins. An empty
 # list here would be a repository nobody can commit to, which is why the check
 # fails loudly if this file has no entries rather than defaulting to permissive.
 platform-admin

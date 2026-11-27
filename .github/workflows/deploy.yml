@@ -240,12 +240,23 @@ jobs:
       # and requires review, so the Actions app is a bypass actor on that
       # ruleset. A bypass is all-or-nothing -- GitHub has no way to say "this
       # actor may only commit to gitops/apps/**/overlays/**". The compensating
-      # controls are detective rather than preventive: this job's token can only
-      # write, the script only ever touches one path, and
-      # .github/workflows/pr-policy.yml fails any push whose author is the
-      # Actions app and whose diff leaves the overlay paths. The preventive
-      # answer is a separate GitOps repository, which is also where this would
-      # go the moment there is more than one service.
+      # controls are detective rather than preventive:
+      #
+      #   * this job's token can write and nothing else -- no AWS, no packages,
+      #     no actions;
+      #   * scripts/gitops-set-image.sh refuses any path outside the overlay
+      #     allow-list in scripts/lib.sh, and any digest that is not a digest;
+      #   * .github/workflows/main-push-policy.yml fails any push to main whose
+      #     **committer** is the Actions app and whose diff leaves those paths
+      #     -- committer, not author, because the author field is self-asserted
+      #     (see commit-signatures.yml);
+      #   * commit-signatures.yml runs on pushes to main as well as pull
+      #     requests, so a commit that bypassed the platform's signature rule is
+      #     still checked.
+      #
+      # The preventive answer is a separate GitOps repository, which is also
+      # where this would go the moment there is more than one service.
+      # .github/rulesets/README.md carries the decision and what it leaves open.
       - name: set the image digest
         env:
           GH_TOKEN: ${{ github.token }}
