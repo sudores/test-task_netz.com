@@ -49,7 +49,7 @@ var buildDigest = os.Getenv("IMAGE_DIGEST")
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	app := &server{log: log, metrics: newMetrics()}
+	app := &server{log: log, metrics: newMetrics(buildDigest)}
 	app.ready.Store(true)
 
 	mux := http.NewServeMux()
@@ -178,6 +178,13 @@ func (s *server) checkout(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 type metrics struct {
+	// Written once, in newMetrics, and never again. The digest is passed in
+	// rather than read from the package variable so that a test can run with a
+	// digest set: buildDigest is resolved at process start, which is why no
+	// unit test could ever see this label, and why a broken label could sit
+	// behind a green test suite.
+	digest string
+
 	mu      sync.Mutex
 	buckets []float64
 	counts  map[labels]uint64
@@ -190,8 +197,10 @@ type labels struct {
 	status string
 }
 
-func newMetrics() *metrics {
+func newMetrics(digest string) *metrics {
 	return &metrics{
+		digest: digest,
+
 		// Chosen around the 300 ms P95 objective, so the bucket boundary the
 		// SLO is measured at actually exists. A histogram whose buckets
 		// straddle the objective cannot answer the question it was added for.
@@ -225,11 +234,32 @@ func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 
+	digest := digestLabel(m.digest)
+
 	fmt.Fprint(w, "# HELP http_requests_total Requests by route and status class.\n# TYPE http_requests_total counter\n")
 	for l, v := range m.counts {
-		fmt.Fprintf(w, "http_requests_total{route=%q,status=%q}%s %d\n", l.route, l.status, buildLabel(), v)
+		// The digest fragment goes *inside* the braces, which is what the %s
+		// between %q and the closing brace is doing. It used to be emitted
+		// after the brace: the line read
+		// http_requests_total{route="...",status="2xx"},digest="sha256:..." 1
+		// which no Prometheus parser accepts, so in every environment where
+		// IMAGE_DIGEST is set -- that is, every cluster -- this counter did not
+		// exist. Nothing noticed, because the digest is unset in the unit tests
+		// and the DAST job only greps for the metric name.
+		fmt.Fprintf(w, "http_requests_total{route=%q,status=%q%s} %d\n", l.route, l.status, digest, v)
 	}
 
+	// No digest label on the histogram, deliberately.
+	//
+	// The canary analysis is revision-scoped by rollouts_pod_template_hash,
+	// which the VMServiceScrape copies off the pod
+	// (gitops/apps/checkout/base/scrape.yaml) -- not by this label. The latency
+	// query aggregates `sum by (le)`, which would sum a digest label away
+	// again. The counter carries it only because one recording rule,
+	// checkout:error_ratio5m_by_digest, and the alert built on it group by
+	// digest to name the image to roll back to. Adding it here would multiply
+	// eleven series per route by a label that changes on every deploy, for no
+	// query that reads it.
 	fmt.Fprint(w, "# HELP http_request_duration_seconds Request duration by route.\n# TYPE http_request_duration_seconds histogram\n")
 	for route, counts := range m.hist {
 		var cumulative uint64
@@ -247,11 +277,20 @@ func (m *metrics) serve(w http.ResponseWriter, r *http.Request) {
 // The build digest travels on the request counter as a label so an error rate
 // can be attributed to a specific image during a canary -- which is what makes
 // an automated rollback decision defensible rather than a guess.
-func buildLabel() string {
-	if buildDigest == "" {
+//
+// What this returns is a label *fragment*: a leading comma, no braces, to be
+// substituted inside a label set that already has at least one label. That
+// leading comma is the contract, and misplacing the fragment is not a
+// formatting slip -- outside the closing brace it produces a line every parser
+// rejects, and a rejected line is a series that silently does not exist.
+//
+// The empty string for an empty digest is the local-build case: no label at
+// all, rather than digest="", which would be a distinct and meaningless series.
+func digestLabel(digest string) string {
+	if digest == "" {
 		return ""
 	}
-	return fmt.Sprintf(",digest=%q", buildDigest)
+	return fmt.Sprintf(",digest=%q", digest)
 }
 
 func (s *server) instrument(next http.Handler) http.Handler {

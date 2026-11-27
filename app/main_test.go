@@ -6,9 +6,17 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// Every environment that runs this service in a cluster has IMAGE_DIGEST set by
+// the GitOps overlay, so the tests run with a digest set too. They did not
+// before, and that is the whole reason a counter line that no Prometheus parser
+// accepts could pass CI: the one label that made it invalid was absent in the
+// only place the output was ever checked.
+const testDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
 // The tests cover the three behaviours the pipeline and the cluster depend on,
 // rather than the business logic: the probes, the drain, and the metric labels.
@@ -18,7 +26,7 @@ import (
 func newTestServer(t *testing.T) (*server, http.Handler) {
 	t.Helper()
 
-	app := &server{log: discardLogger(), metrics: newMetrics()}
+	app := &server{log: discardLogger(), metrics: newMetrics(testDigest)}
 	app.ready.Store(true)
 
 	mux := http.NewServeMux()
@@ -130,12 +138,97 @@ func TestMetricsLabelsUseRoutePatternNotPath(t *testing.T) {
 	}
 }
 
+// Prometheus' text exposition format, as a parser sees it rather than as a grep
+// sees it:
+//
+//	metric_name [ "{" label_name "=" quoted_value { "," ... } "}" ] value
+//
+// Grepping for the metric name is what let the broken counter through: the
+// digest label was emitted after the closing brace, the name still matched, and
+// every environment with IMAGE_DIGEST set therefore exported a line the backend
+// dropped. The series the canary analysis and both burn-rate alerts query did
+// not exist.
+var expositionLine = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*` +
+	`(?:\{[a-zA-Z_][a-zA-Z0-9_]*="(?:[^"\\]|\\.)*"` +
+	`(?:,[a-zA-Z_][a-zA-Z0-9_]*="(?:[^"\\]|\\.)*")*\})?` +
+	`[ \t]+[+-]?(?:[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|Inf|NaN)$`)
+
+func TestMetricsExpositionIsParseable(t *testing.T) {
+	_, h := newTestServer(t)
+
+	// One request of each shape the route table can produce: a probe, the
+	// business endpoint, and something unmatched. Those are the three label
+	// combinations the render has to get right, and the histogram needs at
+	// least one observation to emit a single bucket line.
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/checkout", strings.NewReader(`{"merchant_id":"m-1","amount_cents":1250,"currency":"EUR"}`)))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/nope", nil))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metrics = %d, want 200", rec.Code)
+	}
+
+	// The check above has to be strict enough to reject the bug it was written
+	// for. Asserted here, against the exact line the service used to emit, so
+	// that loosening the pattern fails the test that depends on it.
+	const brokenLine = `http_requests_total{route="GET /metrics",status="2xx"},digest="sha256:deadbeef" 1`
+	if expositionLine.MatchString(brokenLine) {
+		t.Fatalf("the exposition pattern accepts the label-outside-the-braces bug, so it would not have caught it")
+	}
+
+	body := rec.Body.String()
+	samples, counterWithDigest := 0, 0
+
+	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		samples++
+
+		if !expositionLine.MatchString(line) {
+			t.Errorf("not valid Prometheus exposition:\n%s", line)
+			continue
+		}
+		if strings.HasPrefix(line, "http_requests_total{") && strings.Contains(line, `,digest="`+testDigest+`"}`) {
+			counterWithDigest++
+		}
+	}
+
+	if samples == 0 {
+		t.Fatalf("no series at all in:\n%s", body)
+	}
+	if counterWithDigest == 0 {
+		t.Errorf("no http_requests_total series carries the digest label inside its braces:\n%s", body)
+	}
+	if strings.Contains(body, `},digest=`) {
+		t.Errorf("the digest label is outside the braces again:\n%s", body)
+	}
+}
+
+// The contract of the fragment, on its own, because the comma is the part that
+// is easy to lose in a refactor and expensive to lose in production.
+func TestDigestLabelIsAFragmentForInsideTheBraces(t *testing.T) {
+	if got := digestLabel(""); got != "" {
+		t.Errorf("digestLabel(\"\") = %q, want the empty string so a local build emits no label", got)
+	}
+
+	got := digestLabel(testDigest)
+	if want := `,digest="` + testDigest + `"`; got != want {
+		t.Fatalf("digestLabel(%q) = %q, want %q", testDigest, got, want)
+	}
+	if !strings.HasPrefix(got, ",") || strings.ContainsAny(got, "{}") {
+		t.Fatalf("digestLabel must return a leading-comma fragment with no braces, got %q", got)
+	}
+}
+
 // The P95 objective is 300 ms, so a bucket boundary must exist at exactly
 // 0.3 -- otherwise the SLO is measured against an interpolation between
 // neighbouring buckets and the number on the dashboard is not the number in the
 // objective.
 func TestHistogramHasABucketAtTheObjective(t *testing.T) {
-	m := newMetrics()
+	m := newMetrics("")
 
 	found := false
 	for _, b := range m.buckets {
