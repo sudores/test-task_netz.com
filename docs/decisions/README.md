@@ -14,3 +14,4 @@ were considered and the cost that was accepted. Written while deciding, not afte
 | [0007](0007-two-helm-releases-then-gitops.md) | Exactly two Helm releases | anything more puts cluster state into Terraform state |
 | [0008](0008-terraform-runs-only-in-ci.md) | Terraform runs only in CI | a standing human credential for production is the largest blast radius in the platform |
 | [0009](0009-github-hosted-runners.md) | GitHub-hosted runners only | CI is the part of a platform most likely to be compromised, so it runs outside the blast radius rather than inside the VPC |
+| [0010](0010-organization-scps-out-of-scope.md) | The Organization and its SCPs are out of scope, and must exist anyway | a boundary may not be managed by the thing it bounds, and an SCP this pipeline could edit is a ceiling it could raise |
