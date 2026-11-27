@@ -93,15 +93,69 @@ variable "enable_local_admin" {
   default     = false
 }
 
+variable "require_signed_revisions" {
+  description = <<-EOT
+    Assert that this platform enforces commit-signature verification in ArgoCD.
+
+    This flag does not switch enforcement on. Enforcement is the AppProject's
+    signatureKeys, which lives in charts/platform and is owned by ArgoCD from
+    the first reconcile onwards -- Terraform cannot hold it without fighting
+    the self-managed root for it. What this flag does is refuse to apply when
+    the two halves of the boundary disagree: enforcement expected, key database
+    empty.
+
+    That is the failure this pair of variables exists to prevent, and it is
+    worth stating in full because it is not recoverable through the usual
+    channel. An AppProject requiring a key the server does not have refuses to
+    sync every Application in the project -- including the root Application that
+    manages the project. A fix committed to Git therefore cannot reach the
+    cluster, and the obvious field resolution is to delete signatureKeys from
+    the live object, which silently removes the boundary for good and leaves no
+    diff anywhere. Failing a plan is cheap; that is not.
+
+    True by default, so "this platform does not verify signatures" has to be
+    typed out at the call site by someone who means it. README.md has the
+    bootstrap ordering, and the unbrick path that does not cost the boundary.
+  EOT
+  type        = bool
+  default     = true
+}
+
 variable "gpg_public_keys" {
   description = <<-EOT
     Armoured GPG public keys, keyed by key id, loaded into argocd-gpg-keys-cm.
-    This is the key database that the AppProject's signatureKeys are checked
-    against; without a key here, a project requiring signatures cannot sync
-    anything at all.
+
+    This is the key database the AppProject's signatureKeys are checked against,
+    and -- the part that matters operationally -- it lives in the argo-cd release
+    that Terraform owns, not in the self-managed platform chart. So a cluster
+    bricked by enforcement without keys is fixable by a terraform apply that
+    loads the key, rather than only by deleting the boundary. See
+    require_signed_revisions.
   EOT
   type        = map(string)
   default     = {}
+
+  validation {
+    condition     = !var.require_signed_revisions || length(var.gpg_public_keys) > 0
+    error_message = "require_signed_revisions = true with no gpg_public_keys is the combination that makes a cluster unsyncable through Git. Load the key, or set require_signed_revisions = false deliberately."
+  }
+
+  validation {
+    # ArgoCD keys this ConfigMap by GPG key id: the 16-hex long id, or a full
+    # 40-hex fingerprint. A short id or an email address here produces a key
+    # ArgoCD loads and never matches, which looks like enforcement and is not.
+    condition = alltrue([
+      for id in keys(var.gpg_public_keys) : can(regex("^[0-9A-Fa-f]{16}$|^[0-9A-Fa-f]{40}$", id))
+    ])
+    error_message = "Each key must be a 16-character GPG long key id or a 40-character fingerprint, matching the ids used in the AppProject's signatureKeys."
+  }
+
+  validation {
+    condition = alltrue([
+      for key in values(var.gpg_public_keys) : can(regex("BEGIN PGP PUBLIC KEY BLOCK", key))
+    ])
+    error_message = "Each value must be an armoured PGP public key. A binary key, a path, or a private key block would load without error and verify nothing."
+  }
 }
 
 variable "global_values" {

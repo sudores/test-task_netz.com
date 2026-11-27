@@ -93,10 +93,18 @@ locals {
         "scopes"         = "[groups]"
       }
 
-      # The signature key database. AppProject.signatureKeys is checked against
-      # these; a project that requires signatures and has no keys here cannot
-      # sync at all, which is a safe failure but a confusing one, so it is
-      # called out in the variable's description.
+      # The signature key database, and the reason it is here rather than in
+      # Git: this ConfigMap belongs to the argo-cd release, which Terraform
+      # owns outright, while the AppProject that *requires* a signature belongs
+      # to the self-managed platform chart. The two halves of one boundary
+      # therefore have two owners, and the order they are changed in decides
+      # whether the cluster still works -- keys first by apply, enforcement
+      # second by pull request. README.md has the ordering and the recovery.
+      #
+      # The combination that cannot happen quietly any more is enforcement with
+      # an empty database: see the validations on gpg_public_keys, which refuse
+      # the plan instead of leaving a project that can sync nothing and cannot
+      # be repaired through Git.
       gpg = {
         keys = var.gpg_public_keys
       }
