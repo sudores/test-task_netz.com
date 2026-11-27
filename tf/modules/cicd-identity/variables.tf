@@ -142,8 +142,63 @@ variable "registry_arn" {
 }
 
 variable "deploy_toggle_parameter_arn" {
-  description = "SSM parameter the deploy role reads to discover whether deploys are paused."
+  description = <<-EOT
+    SSM parameter the deploy role reads to discover whether deploys are paused,
+    and which neither pipeline role may write: the deploy role is granted read
+    only, and the terraform role -- which PowerUserAccess would otherwise let
+    call ssm:PutParameter -- is denied by the boundary.
+  EOT
   type        = string
+}
+
+variable "protected_role_names" {
+  description = <<-EOT
+    Roles in this account that no role this platform creates may modify, by
+    name. The break-glass role belongs here: it is the identity that exists to
+    undo a compromise, so a compromised pipeline being able to rewrite its
+    trust policy would make it the first thing an attacker removes.
+
+    Exact names, not patterns. A pattern here would be a deny that could
+    silently cover this platform's own role namespace, and the failure mode of
+    that is an apply that cannot manage the roles it owns.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for role_name in var.protected_role_names : !can(regex("[*?]", role_name))])
+    error_message = "protected_role_names must be exact role names: a wildcard here can deny this platform access to its own roles."
+  }
+}
+
+variable "append_only_bucket_names" {
+  description = <<-EOT
+    Buckets holding this account's own history that the platform stack creates
+    and configures, but must never be able to empty -- the access-log bucket.
+    The pipeline keeps the right to manage encryption, lifecycle and policy on
+    them, because it owns them; it loses the right to delete the bucket or any
+    object or version in it.
+
+    Partial control, deliberately: a role that may rewrite a lifecycle rule can
+    expire the logs tomorrow. See the statement in main.tf for what covers that
+    and what does not.
+  EOT
+  type        = list(string)
+  default     = []
+}
+
+variable "evidence_bucket_names" {
+  description = <<-EOT
+    Buckets holding audit evidence that this stack does not own -- the CloudTrail
+    destination, created by the bootstrap stack and written by CloudTrail as a
+    service principal. Every write and every delete is denied to the platform's
+    roles; reads are not, because reading your own audit log is not the threat.
+
+    A role that can write here can forge the record as well as erase it, and a
+    forged audit log is worse than no audit log, because it is believed.
+  EOT
+  type        = list(string)
+  default     = []
 }
 
 variable "tags" {

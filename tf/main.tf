@@ -186,6 +186,30 @@ module "cicd_identity" {
 
   registry_arn                = module.registry.repository_arn
   deploy_toggle_parameter_arn = module.guardrails.deploy_toggle_parameter_arn
+
+  # The account's access-log bucket. Named here because this is the only place
+  # that knows both that the bucket exists and that the role which creates it
+  # must not be able to empty it: PowerUserAccess covers every bucket in the
+  # account except the ones this module denies by name, and until now it denied
+  # only `*-tfstate-*`, so the record of who read the assets bucket was
+  # deletable by the role most likely to want it deleted.
+  append_only_bucket_names = [module.guardrails.log_bucket_name]
+
+  # Pending, and deliberately not papered over: this module now refuses
+  # CreateRole for any role that does not carry
+  # module.cicd_identity.permissions_boundary_policy_arn. Three module calls in
+  # this file create roles and cannot yet be given it, because their modules do
+  # not declare the input:
+  #
+  #   module "secrets"         -> ${var.name}-secrets-operator
+  #   module "merchant_assets" -> ${var.name}-assets-reader
+  #   module "cluster"         -> the upstream EKS module's cluster and node roles
+  #                               (iam_role_permissions_boundary upstream)
+  #
+  # Each needs a `permissions_boundary_arn` input wired to that output. Until
+  # then the stack fails closed at CreateRole rather than creating unbounded
+  # roles, which is the direction to fail in: an unbounded role in this account
+  # is the whole escalation chain in modules/cicd-identity/main.tf.
 }
 
 module "edge" {
