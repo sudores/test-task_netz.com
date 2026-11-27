@@ -30,6 +30,75 @@ variable "origin_hostname" {
   default     = null
 }
 
+variable "origin_label" {
+  description = <<-EOT
+    Label prefixed to the public hostname's first label to build the Cloudflare
+    for SaaS fallback origin: "origin" gives api.example -> origin-api.example.
+
+    An input because the convention is guessable, and worth being clear about
+    what changing it does and does not buy. It does not hide the origin: the
+    record is in public DNS, and the certificate the load balancer serves for it
+    is published in certificate transparency logs, so a lookup finds it whatever
+    it is called. What it buys is that the trivial guess -- prepend "origin-" to
+    the name a merchant already knows -- stops working, which raises the cost of
+    the first attempt and nothing after it.
+
+    The control that actually matters is the origin lock below, not the name.
+    Changing this label is also not free: the ingress host rules and the ACM
+    certificate have to match it, and those live in GitOps.
+  EOT
+  type        = string
+  default     = "origin"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", var.origin_label))
+    error_message = "origin_label must be a single DNS label: lower-case letters, digits and hyphens, not starting or ending with a hyphen."
+  }
+}
+
+variable "authenticated_origin_pull" {
+  description = <<-EOT
+    Have Cloudflare present a client certificate to the origin on every
+    connection (the zone's tls_client_auth setting).
+
+    On by default, and harmless if the origin ignores it -- which is also the
+    reason it is not a control on its own: it becomes one when the load balancer
+    is configured to require and verify that certificate, which is an ingress
+    annotation in GitOps. See the comment on the resource for what the zone-level
+    certificate does and does not prove.
+
+    Off does not mean "turned off at Cloudflare": the resource is dropped rather
+    than set to off, because the zone is shared by both environments and one
+    environment should not be able to disable the other's.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "additional_origin_allowed_cidrs" {
+  description = <<-EOT
+    Extra CIDRs to publish alongside Cloudflare's own ranges in the
+    origin_lock output, for whatever the origin must accept that is not
+    Cloudflare.
+
+    Expected to stay empty, and worth keeping empty: the deploy health gate and
+    the DAST scan both reach the service through the public hostname, so they
+    arrive from Cloudflare like any other client. An entry here is a documented
+    hole in the origin lock, which is why it is a separate input rather than
+    something merged quietly into the list read from Cloudflare's API.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for cidr in var.additional_origin_allowed_cidrs :
+      can(regex("^([0-9]{1,3}\\.){3}[0-9]{1,3}/(1[6-9]|2[0-9]|3[0-2])$", cidr))
+    ])
+    error_message = "Each entry must be an IPv4 CIDR between /16 and /32. A hole in the origin lock should be small enough to name."
+  }
+}
+
 variable "waf_enabled" {
   description = "Deploy WAF managed rules. Staging runs without them, deliberately; the risk is written up in SECURITY.md."
   type        = bool

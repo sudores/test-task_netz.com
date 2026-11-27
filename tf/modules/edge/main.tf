@@ -2,6 +2,14 @@
 # Cloudflare edge: TLS posture, WAF, rate limiting, cache policy, and
 # Cloudflare for SaaS custom hostnames for merchant domains.
 #
+# Everything here is authorised by one zone-scoped Cloudflare API token, which
+# is the one long-lived credential in a platform that otherwise holds none:
+# Cloudflare has no OIDC federation for API tokens, so there is no short-lived
+# equivalent to ask for. What the token must be scoped to, how it reaches CI,
+# and why rotation is a calendar entry rather than a pipeline step are in
+# README.md under "The Cloudflare credential this module implies" -- next to the
+# resources that decide how much authority it needs.
+#
 # Written against provider v5, which is a generated rewrite of v4: records are
 # cloudflare_dns_record (not cloudflare_record), ruleset rules are a
 # list-nested attribute rather than repeated blocks, and zone settings are one
@@ -15,10 +23,72 @@ locals {
   # prefixing its first label, so the two cannot end up in different zones:
   # api.staging.example -> origin-api.staging.example
   fqdn_labels = split(".", var.fqdn)
-  origin_fqdn = "origin-${local.fqdn_labels[0]}.${join(".", slice(local.fqdn_labels, 1, length(local.fqdn_labels)))}"
+  origin_fqdn = "${var.origin_label}-${local.fqdn_labels[0]}.${join(".", slice(local.fqdn_labels, 1, length(local.fqdn_labels)))}"
 
   manage_origin_records = var.origin_hostname != null
   enable_saas           = length(var.merchant_hostnames) > 0 && local.manage_origin_records
+
+  # The ranges the origin should accept connections from, read from Cloudflare's
+  # own API rather than written down here. A hardcoded list is a list that is
+  # wrong on the day Cloudflare adds a range, and the failure is a hostname that
+  # answers for some of the internet and not the rest.
+  origin_allowed_ipv4_cidrs = concat(
+    data.cloudflare_ip_ranges.cloudflare.ipv4_cidrs,
+    var.additional_origin_allowed_cidrs,
+  )
+  origin_allowed_ipv6_cidrs = data.cloudflare_ip_ranges.cloudflare.ipv6_cidrs
+}
+
+# ---------------------------------------------------------------------------
+# Origin lock
+#
+# ssl = "strict" below protects Cloudflare -> origin. Nothing protected
+# origin -> world, and the origin is an internet-facing ALB: one DNS lookup, or
+# a certificate-transparency search for the hostnames the ALB serves, and the
+# WAF, the rate limit and HSTS are all behind a door that nobody is standing in
+# front of. The repository's own README calls this the largest exposure in the
+# design, and this is the half of it that belongs to this module.
+#
+# Two controls, and they are not alternatives -- the first authenticates
+# Cloudflare, the second is what makes bypassing Cloudflare impossible rather
+# than merely detectable.
+# ---------------------------------------------------------------------------
+
+# Cloudflare's published IP ranges, from the API. This is a data source rather
+# than a variable on purpose: the list changes, and Cloudflare is the only
+# authority on it.
+data "cloudflare_ip_ranges" "cloudflare" {}
+
+# Authenticated Origin Pulls: Cloudflare presents a client certificate on every
+# connection to the origin.
+#
+# What it buys, precisely: the origin can require a client certificate and
+# refuse anything that does not present one, which turns "reachable from the
+# internet" into "reachable from something holding Cloudflare's certificate".
+# What it does not buy, equally precisely:
+#
+#   - It is inert until the origin verifies the certificate. Turning this on
+#     while the ALB accepts anything changes nothing at all -- the ALB needs
+#     mutual authentication configured against Cloudflare's CA, which is an
+#     ingress annotation and therefore a GitOps change, not one this module can
+#     make. Until that exists this setting is a prerequisite, not a control, and
+#     calling it a control would be the kind of claim this repository avoids.
+#   - The zone-level form uses Cloudflare's shared certificate, which every
+#     Cloudflare customer's traffic presents. It proves "arrived via Cloudflare",
+#     not "arrived via our account". The per-zone form with our own certificate
+#     is the stronger version; it needs a certificate and private key that do
+#     not exist yet, so it is not written here as a half-configured resource.
+#
+# Managed with count rather than a value of "off", because this is a zone-wide
+# setting and both environments' stacks point at the same zone: an environment
+# that does not want it should leave the zone alone rather than turn it off for
+# the environment that does.
+resource "cloudflare_zone_setting" "authenticated_origin_pulls" {
+  count = var.authenticated_origin_pull ? 1 : 0
+
+  zone_id    = var.zone_id
+  setting_id = "tls_client_auth"
+  value      = "on"
 }
 
 # ---------------------------------------------------------------------------
