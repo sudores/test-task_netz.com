@@ -1,0 +1,60 @@
+# The trust boundary for everything this chart deploys. An Application outside
+# this project cannot be created by this chart, and an Application inside it
+# cannot pull from a repository that is not listed here.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ .Values.project.name }}
+  namespace: argocd
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+  annotations:
+    # The project must exist before any Application that references it.
+    argocd.argoproj.io/sync-wave: "-10"
+    # Deleting the project would orphan every application in it.
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  description: {{ .Values.project.description | quote }}
+
+  sourceRepos:
+    {{- toYaml .Values.project.sourceRepos | nindent 4 }}
+
+  destinations:
+    {{- toYaml .Values.project.destinations | nindent 4 }}
+
+  clusterResourceWhitelist:
+    {{- toYaml .Values.project.clusterResourceWhitelist | nindent 4 }}
+
+  # Nothing in Git should ever create these. Credentials arrive through
+  # External Secrets from Secrets Manager, and RBAC is managed by the platform,
+  # not by an application's own manifests.
+  namespaceResourceBlacklist:
+    - group: ""
+      kind: Secret
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+
+  {{- with .Values.project.signatureKeys }}
+  # ArgoCD refuses to sync a revision that is not signed by one of these keys,
+  # verified against the keys loaded into argocd-gpg-keys-cm.
+  signatureKeys:
+    {{- range . }}
+    - keyID: {{ . | quote }}
+    {{- end }}
+  {{- end }}
+
+  {{- with .Values.project.roles }}
+  roles:
+    {{- range . }}
+    - name: {{ .name }}
+      description: {{ .description | quote }}
+      {{- with .groups }}
+      groups:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      policies:
+        {{- toYaml .policies | nindent 8 }}
+    {{- end }}
+  {{- end }}

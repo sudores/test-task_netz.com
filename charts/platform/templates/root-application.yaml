@@ -1,0 +1,55 @@
+# The self-managing root.
+#
+# Terraform installs this chart once, with ignore_changes = all, and then never
+# touches it again. This Application points ArgoCD at the same chart in Git, so
+# from the second reconcile onwards the platform manages itself: a change to
+# values.yaml is a pull request, not a terraform apply.
+#
+# That is also why Terraform must ignore drift here. Without ignore_changes the
+# two would fight -- Terraform reasserting the values it applied, ArgoCD
+# reasserting the values in Git -- and the loser would be whichever ran last.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-root
+  namespace: argocd
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+  finalizers:
+    # Cascade on delete, so removing the root removes what it created rather
+    # than orphaning it.
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: {{ .Values.project.name }}
+
+  source:
+    repoURL: {{ .Values.global.repoURL }}
+    targetRevision: {{ .Values.global.targetRevision }}
+    path: {{ .Values.global.chartPath }}
+    helm:
+      valueFiles:
+        - values.yaml
+      # The values Terraform knows and Git does not: which environment this
+      # cluster is, and the account-specific ARNs. Re-passing them here is what
+      # makes self-management work -- ArgoCD renders this chart from Git, where
+      # these are empty, so without the parameters the first self-managed
+      # reconcile would blank them.
+      parameters:
+        - name: global.environment
+          value: {{ .Values.global.environment | quote }}
+        - name: global.secretsOperatorRoleArn
+          value: {{ .Values.global.secretsOperatorRoleArn | quote }}
+        - name: global.assetsReaderRoleArn
+          value: {{ .Values.global.assetsReaderRoleArn | quote }}
+        - name: global.registryUrl
+          value: {{ .Values.global.registryUrl | quote }}
+        - name: global.appFqdn
+          value: {{ .Values.global.appFqdn | quote }}
+
+  destination:
+    server: {{ .Values.global.destinationServer }}
+    namespace: argocd
+
+  {{- include "platform.syncPolicy" . | nindent 2 }}

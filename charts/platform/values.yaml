@@ -1,0 +1,174 @@
+# ---------------------------------------------------------------------------
+# One file, readable top to bottom, describing everything ArgoCD manages.
+#
+# The point of this chart is that "what runs in the cluster" is a list you can
+# read in one sitting, rather than a directory of near-identical Application
+# manifests that differ in ways nobody can diff by eye.
+# ---------------------------------------------------------------------------
+
+global:
+  # Set by Terraform on install. Everything else here is identical between
+  # environments on purpose -- divergence belongs in the per-env overlay paths,
+  # not in this file.
+  environment: prod
+
+  repoURL: https://github.com/zenith-ai/checkout-platform.git
+  targetRevision: main
+  destinationServer: https://kubernetes.default.svc
+
+  # Where this chart itself lives, so the root Application can manage it.
+  chartPath: charts/platform
+
+  # Account-specific values, supplied by Terraform at install and re-passed by
+  # the root Application (see templates/root-application.yaml) so they survive
+  # ArgoCD taking the chart over. Empty here because an ARN containing an
+  # account id has no business being committed to a public repository.
+  secretsOperatorRoleArn: ""
+  assetsReaderRoleArn: ""
+  registryUrl: ""
+  appFqdn: ""
+
+# ---------------------------------------------------------------------------
+# Project: the trust boundary. Applications may only come from these repos and
+# may only write to these destinations.
+# ---------------------------------------------------------------------------
+project:
+  name: platform
+  description: Zenith checkout platform
+
+  sourceRepos:
+    - https://github.com/zenith-ai/checkout-platform.git
+
+  # Deliberately NOT "*": an AppProject that accepts any repo is an AppProject
+  # that accepts any author.
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+
+  # Commit signature verification. ArgoCD refuses to sync a revision that is
+  # not signed by one of these GPG key ids, checking against the keys in the
+  # argocd-gpg-keys-cm ConfigMap -- the "key database" that modules/gitops
+  # populates.
+  #
+  # PLACEHOLDER key id. Two things to know before enabling this:
+  #   - It only applies to targetRevision values that are branches or tags,
+  #     not to a commit SHA.
+  #   - CI's own commits to this repo must therefore be signed. They are, by
+  #     being created through the GitHub API, which signs with GitHub's
+  #     web-flow key -- so there is no bot private key to manage or leak.
+  signatureKeys:
+    - 4AEE18F83AFDEB23  # PLACEHOLDER: GitHub web-flow signing key id
+
+  # Project-level RBAC, in addition to the server-level policy.csv that
+  # modules/gitops installs. Explicit and small: the only privileged verb
+  # granted to humans is sync, and only to release managers.
+  roles:
+    - name: release-manager
+      description: May sync and roll back applications in this project
+      groups:
+        - zenith:release-managers
+      policies:
+        - p, proj:platform:release-manager, applications, sync, platform/*, allow
+        - p, proj:platform:release-manager, applications, action/*, platform/*, allow
+        - p, proj:platform:release-manager, applications, get, platform/*, allow
+
+    - name: developer
+      description: Read-only
+      groups:
+        - zenith:developers
+      policies:
+        - p, proj:platform:developer, applications, get, platform/*, allow
+        - p, proj:platform:developer, logs, get, platform/*, allow
+
+# ---------------------------------------------------------------------------
+# Sync behaviour shared by every Application below.
+# ---------------------------------------------------------------------------
+syncPolicy:
+  automated:
+    prune: true
+    # Reverts drift applied by hand. On a platform where the pipeline is the
+    # only legitimate author, manual drift is either a mistake or an intrusion.
+    selfHeal: true
+  retry:
+    limit: 5
+    backoff:
+      duration: 15s
+      factor: 2
+      maxDuration: 5m
+
+# ---------------------------------------------------------------------------
+# Platform add-ons, ordered by sync wave.
+#
+# The ordering is not cosmetic:
+#   -2  CRDs and namespaces, because everything below references them
+#   -1  admission control (Gatekeeper, Ratify) -- it must be admitting before
+#       the workloads it is supposed to admit arrive
+#    0  secrets and scanning
+#    1  Argo Rollouts, which owns the Rollout CRD the app uses
+#    2  the application itself
+#    3  observability, last: it is the only thing here whose absence is not an
+#       outage, and putting it first would delay everything that is
+# ---------------------------------------------------------------------------
+apps:
+  - name: namespaces
+    path: gitops/platform/namespaces
+    wave: -2
+
+  - name: gatekeeper
+    path: gitops/platform/gatekeeper
+    wave: -1
+    namespace: gatekeeper-system
+
+  - name: gatekeeper-policies
+    path: policy
+    wave: -1
+    namespace: gatekeeper-system
+
+  - name: ratify
+    path: gitops/platform/ratify
+    wave: -1
+    namespace: ratify-system
+
+  - name: external-secrets
+    path: gitops/platform/external-secrets
+    wave: 0
+    namespace: external-secrets
+
+  - name: trivy-operator
+    path: gitops/platform/trivy-operator
+    wave: 0
+    namespace: trivy-system
+
+  - name: argo-rollouts
+    path: gitops/platform/argo-rollouts
+    wave: 1
+    namespace: argo-rollouts
+
+  - name: observability
+    path: gitops/platform/observability
+    wave: 3
+    namespace: observability
+
+# ---------------------------------------------------------------------------
+# Workloads, generated rather than copied.
+#
+# One Application per merchant tier through an ApplicationSet: the platform is
+# multi-tenant, and a tenant list is the one thing that genuinely grows, so it
+# is the one thing that should not require a new YAML file per entry.
+# ---------------------------------------------------------------------------
+workloads:
+  enabled: true
+  wave: 2
+  namespace: checkout
+
+  # Each entry becomes an Application whose source is that tier's base path plus
+  # /overlays/<environment>, so the same list serves both environments and the
+  # environment name appears exactly once (global.environment, set by
+  # Terraform). Adding a merchant tier is one list entry here.
+  tiers:
+    - name: checkout
+      basePath: gitops/apps/checkout

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: platform
+description: >-
+  The single ArgoCD entrypoint for the Zenith checkout platform: one AppProject,
+  the wave-ordered platform Applications, the self-managing root Application,
+  and an ApplicationSet for per-merchant workloads. Terraform installs this
+  chart once and then stops touching it; ArgoCD manages it from Git afterwards.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

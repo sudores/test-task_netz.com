@@ -1,0 +1,72 @@
+{{- if .Values.workloads.enabled }}
+# Workloads come from an ApplicationSet rather than hand-written Applications.
+#
+# The reason is specific to this platform rather than fashion: it is
+# multi-tenant, so the list of things to deploy grows with merchant tiers. A
+# generator means adding a tier is one entry in values.yaml; hand-written
+# Applications mean a new file that differs from its neighbours in ways review
+# cannot see.
+#
+# Each generated Application points at the tier's base path plus the overlay for
+# this environment, so the environment name lives in exactly one place
+# (global.environment, set by Terraform at install).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: workloads
+  namespace: argocd
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.workloads.wave | quote }}
+spec:
+  # Generated Applications are deleted when their generator entry disappears.
+  # Without this, removing a tier leaves its workload running forever.
+  syncPolicy:
+    preserveResourcesOnDeletion: false
+
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+
+  generators:
+    - list:
+        elements:
+          {{- range .Values.workloads.tiers }}
+          - name: {{ .name }}
+            path: {{ .basePath }}/overlays/{{ $.Values.global.environment }}
+          {{- end }}
+
+  template:
+    metadata:
+      name: '{{ `{{ .name }}` }}'
+      labels:
+        {{- include "platform.labels" . | nindent 8 }}
+        zenith.ai/layer: workload
+      annotations:
+        argocd.argoproj.io/sync-wave: {{ .Values.workloads.wave | quote }}
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: {{ .Values.project.name }}
+
+      source:
+        repoURL: {{ .Values.global.repoURL }}
+        targetRevision: {{ .Values.global.targetRevision }}
+        path: '{{ `{{ .path }}` }}'
+
+      destination:
+        server: {{ .Values.global.destinationServer }}
+        namespace: {{ .Values.workloads.namespace }}
+
+      {{- include "platform.syncPolicy" . | nindent 6 }}
+
+      ignoreDifferences:
+        # Argo Rollouts owns the replica count during a canary; ArgoCD must not
+        # reset it mid-progression, or the rollout restarts from step one on
+        # every reconcile.
+        - group: argoproj.io
+          kind: Rollout
+          jsonPointers:
+            - /spec/replicas
+{{- end }}
