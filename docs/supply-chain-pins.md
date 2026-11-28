@@ -19,28 +19,48 @@ output, and in 1.11 it also changed what the S3 backend accepts.
 
 | Provider | Pin | Notes |
 | --- | --- | --- |
-| `hashicorp/aws` | `= 5.100.0` | exact; 6.x renames `data.aws_region.name` to `.region` among other breaks |
+| `hashicorp/aws` | `= 6.74.0` | exact. Was `= 5.100.0`, which **could not initialise**: the pinned public modules require `>= 6.28` (vpc v6.9.0) and `>= 6.59` (eks v21.30.2), so the two halves of the pin set contradicted each other and no version satisfied both. Moved the provider rather than the modules, because `modules/network` and `modules/cluster` are written against v6/v21 input names that do not exist in the 5.x line. The note this row used to carry — that 6.x *renames* `data.aws_region.name` — was also wrong: read out of 6.74.0's own schema, `name` is still a string, merely **deprecated** alongside the `region` attribute that supersedes it |
 | `cloudflare/cloudflare` | `= 5.29.0` | exact; v5 is a generated rewrite of v4 — `cloudflare_record` became `cloudflare_dns_record`, ruleset rules became a list-nested attribute, zone settings became one resource per setting. v4 examples do not work |
 | `hashicorp/helm` | `= 2.17.0` | the last 2.x, deliberately. 3.x reworked provider configuration and release values; that migration should be tested against a throwaway cluster rather than ride along with everything else |
 
 Modules declare compatible **ranges** (`>= 5.80.0, < 6.0.0`), the root pins **exactly**. A module
 that pins exactly cannot be composed; a root that does not pin exactly is not reproducible.
 
-### Gap: the lock file does not exist yet
+### Closed: the lock files exist
 
 `.terraform.lock.hcl` is the actual hash pin — `h1:`/`zh:` digests per platform — and it can only be
-produced by running Terraform, which has not happened in this environment. Until then the version
-constraints above are the only pin, and they trust the registry to keep a published version
-immutable.
-
-Closing it is one command, as audit tier **T2**:
+produced by running Terraform. That has now happened, for **both** roots, with the two commands this
+section used to prescribe:
 
 ```bash
-terraform -chdir=tf init -backend=false
-terraform -chdir=tf providers lock -platform=linux_amd64 -platform=darwin_arm64
+terraform -chdir=tf           providers lock -platform=linux_amd64 -platform=darwin_arm64
+terraform -chdir=tf/s3_state  providers lock -platform=linux_amd64 -platform=darwin_arm64
 ```
 
-The multi-platform form matters: a lock file generated on one platform fails on CI's.
+The multi-platform form matters: a lock file generated on one platform fails on CI's. Each provider
+carries two `h1:` hashes, one per platform, plus the registry's `zh:` set. `validate.yml` fails if
+either file goes missing, and `terraform.yml` runs `init -lockfile=readonly`, which is what actually
+refuses a provider whose hashes do not match.
+
+`tf/.terraform.lock.hcl` holds seven providers, and the split is the interesting part:
+
+| Provider | Version | How it got here |
+| --- | --- | --- |
+| `hashicorp/aws` | 6.74.0 | declared |
+| `cloudflare/cloudflare` | 5.29.0 | declared |
+| `hashicorp/helm` | 2.17.0 | declared |
+| `hashicorp/tls` | 4.4.2 | transitive, via the EKS module |
+| `hashicorp/time` | 0.14.2 | transitive, via the EKS module |
+| `hashicorp/cloudinit` | 2.4.1 | transitive, via the EKS module's user data |
+| `hashicorp/null` | 3.3.2 | transitive, via the EKS module |
+
+`tf/s3_state/.terraform.lock.hcl` holds `hashicorp/aws` 6.74.0 alone.
+
+**The four transitive providers are what this actually bought.** They were never pinned anywhere in
+this repository — only floored by an upstream `>=` — so until the lock files existed they were the
+loosest dependency in the entire Terraform layer, looser than any action, image or chart. A document
+that pinned three providers by hand while four arrived unpinned through a module was describing a
+control it did not have.
 
 ## Public Terraform modules
 
