@@ -38,7 +38,7 @@ direction, and that a ~15-line dummy-credential harness would settle it by eithe
 `Cycle: provider["aws"] → …` or proceeding past the graph check.
 
 The harness was never needed. A full `terraform plan` against the staging account reads every data
-source, builds the graph and reports `Plan: 138 to add, 0 to change, 0 to destroy` with **no
+source, builds the graph and reports `Plan: 149 to add, 0 to change, 0 to destroy` with **no
 `Cycle:` error anywhere in the output** — recorded in [`docs/plan/`](../plan/). That is a stronger
 result than the harness would have given, because it exercises the real provider set at the real
 pinned versions rather than a reduced copy of the pattern.

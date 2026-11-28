@@ -5,6 +5,26 @@
 # every job that runs it, and a reviewer cannot see what was excluded from a
 # scan by reading a workflow file. Everything that weakens a scan should be
 # visible in a diff.
+#
+# RUN IT WITH `--config .trivy.yaml`, OR NONE OF THIS APPLIES.
+#
+# Trivy auto-discovers `trivy.yaml`. It does not auto-discover `.trivy.yaml` --
+# the leading dot is enough to make it invisible. So a local
+#
+#   trivy fs --severity HIGH,CRITICAL .
+#
+# silently ignores every setting in this file: the skip-dirs below, and
+# exclude-downloaded-modules above. It then reports findings from
+# `.claude/worktrees` (stale checkouts of this repository at older commits) and
+# from `.terraform/modules/*/examples` (upstream's own documentation), neither of
+# which is in the tree being reviewed. Measured: that invocation exits 1 on this
+# repository while the same scan with `--config .trivy.yaml` exits 0.
+#
+# The workflows pass it explicitly (`trivy-config: .trivy.yaml` on the action,
+# `--config` on the CLI), so CI is correct. The trap is only for somebody
+# running the scanner locally to check it agrees with CI -- and they get the
+# worst version of the answer, a louder scan that disagrees for reasons that
+# have nothing to do with the code.
 # ---------------------------------------------------------------------------
 
 severity:

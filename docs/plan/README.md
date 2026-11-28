@@ -76,7 +76,7 @@ identity provider therefore breaks it — but Terraform cycle-checks before
 executing anything, so the only way to know was to run it.
 
 **It is acyclic.** The plan reads every data source, builds a graph and reports
-138 resources with no `Cycle:` error anywhere in the output. The
+149 resources with no `Cycle:` error anywhere in the output. The
 `TF_WORKSPACE` fallback designed in that record is not needed and is not shipped.
 
 The run also confirmed, as a side effect, that environment identity resolves

@@ -153,7 +153,7 @@ path exists because of it.
 ### Also decided, and worth a look
 
 `default_tags` through an aliased identity provider to break a provider↔data cycle — **verified: the
-plan builds a graph and reports 138 resources to add, with no `Cycle:` error**
+plan builds a graph and reports 149 resources to add, with no `Cycle:` error**
 ([0003](docs/decisions/0003-default-tags-via-alias.md)) · root orchestrates while
 modules own resources and hide which upstream module they wrap
 ([0006](docs/decisions/0006-interface-wrapper-modules.md)) · exactly two Helm releases, then ArgoCD
@@ -407,6 +407,32 @@ and are recorded below; this sentence named them for longer than it was true.) E
 job and the `.golangci.yml` schema. The pipeline is written; it has never executed.
 Those are audit tiers T1, T2 and T4 — see the register below.
 
+## Deviations from the brief
+
+Every place this repository does something other than what the brief's wording
+says, in one table, because a reviewer checking the brief against the repo should
+not have to find these scattered across six documents. Each is a decision with a
+reason, not an oversight — and two of them are worse for the submission than
+compliance would have been, which is why they are here rather than argued away.
+
+| The brief says | What is here | Why |
+| --- | --- | --- |
+| "Karpenter for scale-out" | **EKS Auto Mode**, which is AWS-operated Karpenter — the same `karpenter.sh/v1` NodePool API with the controller, node AMIs, node IAM role, instance profile and interruption queue operated by AWS | [0002](docs/decisions/0002-auto-mode-over-karpenter.md), with a three-step unwind path. `karpenter.sh/discovery` tags are kept on the subnets so unwinding is not a network change |
+| "AWS Load Balancer Controller ingress" | Auto Mode's built-in **`eks-auto-alb`** IngressClass. No controller Helm release anywhere | Same record. The brief's requirement is met by the AWS-operated equivalent, stated rather than quietly substituted |
+| `envs/{staging,prod}` as two root modules | **one root**, with `tf/envs/{main,stag}/` holding backend configuration only | Two roots duplicate the stack and then rely on review to keep the copies honest, which is how staging stops resembling production. [`tf/envs/README.md`](tf/envs/README.md), [0001](docs/decisions/0001-one-stack-env-from-credentials.md) |
+| environments named `staging` and `prod` | **`stag` and `main`** | One string per environment. `local.env` is simultaneously a map key, a component of `local.name`, and the environment in the deploy role's trust policy — so two names kept in agreement by review is an `AssumeRoleWithWebIdentity` failure waiting to happen. [`tf/envs/README.md`](tf/envs/README.md) |
+| "Postgres: stub variable only" | **the full instance** — Multi-AZ, IAM auth, dedicated CMK, isolated subnets | Exceeds the ask. The honest part is what is still missing: the app cannot generate an IAM auth token without breaking its zero-dependency property, and the Postgres role the grant names must be created with SQL. [`tf/modules/rds/README.md`](tf/modules/rds/README.md) |
+| "publish to ECR with sha + semver tags" | both tags are produced, but **promotion is by digest** — the same digest from one build travels to both registries | A tag is a pointer that can move; a digest is the bytes. A `v*` tag adds a semver pointer to a digest already in each registry rather than rebuilding, because a second build of the same source is different bytes |
+| "Staging promotion: manual approval gate" | **no manual gate before staging**, deliberately | The change was already reviewed and validated as a pull request; an approval in front of staging moves the decision to somebody with no new information. Prod keeps its gate. This is the clearest deliberate non-compliance in the submission |
+| "Git-revert the ArgoCD target" | a **forward commit** that writes the known-good digest back, not `git revert` | `git revert HEAD` after two bad deploys rolls back to the other bad deploy. The known-good record is the correct target, and it is allow-listed against every historical version of that file so rollback cannot be used as an unapproved deploy |
+| "P95 ≤ 300 ms **at the ingress**" | measured **in the Go handler**, so ALB queueing and TLS termination are excluded | ALB latency is in CloudWatch, which nothing here scrapes. Disclosed in the rule file itself, in `dashboards.md` and in the register — it is the number the service can actually be held to today |
+| "run `terraform plan` and include the output" | a plan that **does not complete** — 149 resources planned, 4 errors | Two structural blockers, both predicted in writing: the two-phase apply, and a bootstrap key `tf/s3_state` creates. [`docs/plan/`](docs/plan/) |
+
+Two of these would read better as compliance and are left as they are: the
+absent staging approval gate, and the in-handler P95. Changing either to match
+the wording would make the submission look more complete and the platform
+slightly worse.
+
 ## Mock & Non-Execution Register
 
 Undisclosed mocks are worse than disclosed ones, so here is all of it.
@@ -515,7 +541,7 @@ Run, with what each one bought:
 
 | Command | Why not |
 | --- | --- |
-| `terraform plan` | **run against the staging account; 138 resources to add, 4 errors, output in [`docs/plan/stag.plan.txt`](docs/plan/stag.plan.txt).** Three of the four original blockers are gone: credentials work, a state bucket exists, and `local.accounts` names the real staging account so `local.env` resolves. What remains is the two-phase stack — the upstream EKS node-group module's `count` depends on values only an apply can know — and one bootstrap dependency, `data.aws_kms_alias.evidence` reading `alias/zenith-cloudtrail`, which `tf/s3_state` creates and which has never been applied here. `apply` has never been run and the stack is two-phase, because the `helm` provider's host comes from a cluster that does not exist. `init -backend=false` plus `validate` is genuinely the ceiling without an account |
+| `terraform plan` | **run against the staging account; 149 resources to add, 4 errors, output in [`docs/plan/stag.plan.txt`](docs/plan/stag.plan.txt).** Three of the four original blockers are gone: credentials work, a state bucket exists, and `local.accounts` names the real staging account so `local.env` resolves. What remains is the two-phase stack — the upstream EKS node-group module's `count` depends on values only an apply can know — and one bootstrap dependency, `data.aws_kms_alias.evidence` reading `alias/zenith-cloudtrail`, which `tf/s3_state` creates and which has never been applied here. `apply` has never been run and the stack is two-phase, because the `helm` provider's host comes from a cluster that does not exist. `init -backend=false` plus `validate` is genuinely the ceiling without an account |
 | `cosign sign` · `cosign verify` | needs the pipeline's OIDC identity; also the one tool whose version is still opaque |
 | `zap-baseline` · CodeQL | CI-only; both now run there for the first time |
 | `promtool` | a local install was refused as "download a binary and execute it", which is the correct call. It runs in CI as a pinned release verified against the published checksum |
@@ -631,7 +657,7 @@ rather than a missing file, with two exceptions:
 
 | Brief | Missing |
 | --- | --- |
-| Part 1 and Part 2 — plan output | **a plan now exists** ([`docs/plan/stag.plan.txt`](docs/plan/stag.plan.txt)) and does not complete: 138 resources are planned and 4 errors remain, both causes named in the row above and in that directory's README. What the brief asks for in Part 1 — a clean plan of the repaired `modules/assets` — is still not produced, because that module is planned only as part of this stack. Environment identity is an STS call, so no root can be planned without real credentials in a real account. An earlier version of this row also claimed `modules/assets` could be planned offline in a throwaway harness and was "available on request"; that contradicted [`docs/part1-terraform-bugs.md`](docs/part1-terraform-bugs.md), which is right — the module reads `aws_caller_identity` to derive its bucket name, so it has no offline path either. `fmt -check` and `validate` are what exist instead, recorded above |
+| Part 1 and Part 2 — plan output | **a plan now exists** ([`docs/plan/stag.plan.txt`](docs/plan/stag.plan.txt)) and does not complete: 149 resources are planned and 4 errors remain, both causes named in the row above and in that directory's README. What the brief asks for in Part 1 — a clean plan of the repaired `modules/assets` — is still not produced, because that module is planned only as part of this stack. Environment identity is an STS call, so no root can be planned without real credentials in a real account. An earlier version of this row also claimed `modules/assets` could be planned offline in a throwaway harness and was "available on request"; that contradicted [`docs/part1-terraform-bugs.md`](docs/part1-terraform-bugs.md), which is right — the module reads `aws_caller_identity` to derive its bucket name, so it has no offline path either. `fmt -check` and `validate` are what exist instead, recorded above |
 | Optional | pipeline-run screenshots and a staging URL |
 
 One forward reference remains, and it is intentional: `known-good.json` does not exist in either

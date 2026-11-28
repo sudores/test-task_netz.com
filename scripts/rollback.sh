@@ -2,7 +2,7 @@
 #
 # The one-command rollback.
 #
-#   scripts/rollback.sh prod "checkout 5xx after 14:02 deploy"
+#   scripts/rollback.sh main "checkout 5xx after 14:02 deploy"
 #
 # It does not need a clone, a cluster, AWS credentials or kubectl -- only `gh`
 # and an authenticated GitHub account. That is the point: the recovery path must

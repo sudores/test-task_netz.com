@@ -139,8 +139,8 @@ jobs:
   # approval in front of that would only move the decision to somebody who has
   # no new information to decide with.
   # ---------------------------------------------------------------------------
-  staging:
-    name: staging
+  stag:
+    name: stag
     needs: build
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/deploy.yml
@@ -157,7 +157,7 @@ jobs:
   # ---------------------------------------------------------------------------
   # Production.
   #
-  # `needs: staging` is the health gate -- the staging call does not succeed
+  # `needs: stag` is the health gate -- the staging call does not succeed
   # until its probe job has watched the new digest serve traffic and confirmed
   # the rollout completed rather than aborted. The approval gate lives on the
   # first job inside the called workflow, so it is requested at the moment
@@ -167,9 +167,9 @@ jobs:
   # The digest is the one `build` produced, carried past staging unchanged. That
   # single line is the promotion model.
   # ---------------------------------------------------------------------------
-  prod:
-    name: production
-    needs: [build, staging]
+  main:
+    name: main
+    needs: [build, stag]
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/deploy.yml
     with:

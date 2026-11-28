@@ -7,7 +7,7 @@ were considered and the cost that was accepted. Written while deciding, not afte
 | --- | --- | --- |
 | [0001](0001-one-stack-env-from-credentials.md) | One stack, environment derived from credentials | backend config takes no interpolation, and every other channel is an assertion that can be wrong |
 | [0002](0002-auto-mode-over-karpenter.md) | EKS Auto Mode instead of self-installed Karpenter | it *is* Karpenter, minus ~200 lines of IAM and an interruption queue we would own |
-| [0003](0003-default-tags-via-alias.md) | `default_tags` via an aliased identity provider | the provider↔data cycle is per configuration, not per type — **verified: a real plan graphs 138 resources with no cycle** |
+| [0003](0003-default-tags-via-alias.md) | `default_tags` via an aliased identity provider | the provider↔data cycle is per configuration, not per type — **verified: a real plan graphs 149 resources with no cycle** |
 | [0004](0004-state-in-each-account.md) | State in each environment's own account | AWS's shape: it removes a trust hub instead of creating one, and makes the state↔account binding inherent |
 | [0005](0005-registry-per-account.md) | A registry per account | digests already guarantee the bytes; a shared registry only adds standing low-to-high trust |
 | [0006](0006-interface-wrapper-modules.md) | Root orchestrates, modules own resources | a module earns its boundary by holding an opinion, not by wrapping a resource type |

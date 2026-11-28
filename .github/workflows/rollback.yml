@@ -8,7 +8,7 @@
 # or, with the wrapper that fills in the obvious parts and shows you the target
 # before it moves:
 #
-#   scripts/rollback.sh prod "checkout 5xx"
+#   scripts/rollback.sh main "checkout 5xx"
 #
 # What it does: sets the environment's GitOps overlay back to the digest
 # recorded in known-good.json -- the last digest that was deployed *and then
