@@ -1,0 +1,4883 @@
+module.edge.data.cloudflare_ip_ranges.cloudflare: Reading...
+module.edge.data.cloudflare_ip_ranges.cloudflare: Read complete after 1s
+data.aws_caller_identity.current: Reading...
+data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
+module.network.module.vpc.data.aws_iam_policy_document.flow_log_cloudwatch_assume_role[0]: Reading...
+module.cicd_identity.data.aws_caller_identity.current: Reading...
+module.network.module.vpc.data.aws_region.current[0]: Reading...
+module.detection.data.aws_caller_identity.current: Reading...
+module.merchant_assets.data.aws_region.current: Reading...
+module.merchant_assets.data.aws_region.current: Read complete after 0s [id=eu-central-1]
+module.network.module.vpc.data.aws_region.current[0]: Read complete after 0s [id=eu-central-1]
+module.network.module.vpc.data.aws_iam_policy_document.flow_log_cloudwatch_assume_role[0]: Read complete after 0s [id=1021377347]
+module.detection.data.aws_kms_alias.evidence: Reading...
+module.merchant_assets.data.aws_caller_identity.current: Reading...
+module.network.data.aws_region.current: Reading...
+module.network.data.aws_region.current: Read complete after 0s [id=eu-central-1]
+module.network.module.vpc.data.aws_caller_identity.current[0]: Reading...
+module.guardrails.data.aws_region.current: Reading...
+module.guardrails.data.aws_region.current: Read complete after 0s [id=eu-central-1]
+module.secrets.data.aws_region.current: Reading...
+module.guardrails.data.aws_caller_identity.current: Reading...
+module.network.module.vpc.data.aws_partition.current[0]: Reading...
+module.secrets.data.aws_region.current: Read complete after 0s [id=eu-central-1]
+module.network.module.vpc.data.aws_partition.current[0]: Read complete after 0s [id=aws]
+module.network.data.aws_availability_zones.available: Reading...
+module.cicd_identity.data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
+module.detection.data.aws_caller_identity.current: Read complete after 1s [id=843079023036]
+module.merchant_assets.data.aws_caller_identity.current: Read complete after 1s [id=843079023036]
+module.guardrails.data.aws_caller_identity.current: Read complete after 1s [id=843079023036]
+module.network.module.vpc.data.aws_caller_identity.current[0]: Read complete after 1s [id=843079023036]
+module.guardrails.data.aws_iam_policy_document.alerts_key: Reading...
+module.guardrails.data.aws_iam_policy_document.alerts_key: Read complete after 0s [id=4274589885]
+module.network.data.aws_availability_zones.available: Read complete after 1s [id=eu-central-1]
+
+Terraform used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  + create
+ <= read (data resources)
+
+Terraform planned the following actions, but then encountered a problem:
+
+  # module.cicd_identity.data.aws_iam_policy_document.boundary will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "boundary" {
+      + id                      = (known after apply)
+      + json                    = (known after apply)
+      + minified_json           = (known after apply)
+      + source_policy_documents = [
+          + (known after apply),
+        ]
+
+      + statement {
+          + actions   = [
+              + "*",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "AllowWhatTheDeniesDoNotRefuse"
+        }
+    }
+
+  # module.cicd_identity.data.aws_iam_policy_document.deploy will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "deploy" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "ecr:GetAuthorizationToken",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "GetRegistryAuthToken"
+        }
+      + statement {
+          + actions   = [
+              + "ecr:BatchCheckLayerAvailability",
+              + "ecr:BatchGetImage",
+              + "ecr:CompleteLayerUpload",
+              + "ecr:DescribeImageScanFindings",
+              + "ecr:DescribeImages",
+              + "ecr:GetDownloadUrlForLayer",
+              + "ecr:InitiateLayerUpload",
+              + "ecr:PutImage",
+              + "ecr:UploadLayerPart",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "PushToOneRepository"
+        }
+      + statement {
+          + actions   = [
+              + "ssm:GetParameter",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "ReadDeployToggle"
+        }
+      + statement {
+          + actions   = [
+              + "ecr:BatchDeleteImage",
+              + "ecr:DeleteRepository",
+              + "ecr:PutImageTagMutability",
+              + "ecr:SetRepositoryPolicy",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "DenyImageDeletion"
+        }
+    }
+
+  # module.cicd_identity.data.aws_iam_policy_document.non_negotiable_denies will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "non_negotiable_denies" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "s3:DeleteBucket",
+              + "s3:DeleteBucketPolicy",
+              + "s3:PutBucketLogging",
+              + "s3:PutBucketObjectLockConfiguration",
+              + "s3:PutBucketPolicy",
+              + "s3:PutBucketVersioning",
+              + "s3:PutEncryptionConfiguration",
+              + "s3:PutLifecycleConfiguration",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "arn:aws:s3:::*-tfstate-*",
+            ]
+          + sid       = "DenyWeakeningStateProtections"
+        }
+      + statement {
+          + actions   = [
+              + "s3:BypassGovernanceRetention",
+              + "s3:DeleteObjectVersion",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "arn:aws:s3:::*-tfstate-*/*",
+            ]
+          + sid       = "DenyErasingStateHistory"
+        }
+      + statement {
+          + actions   = [
+              + "s3:BypassGovernanceRetention",
+              + "s3:DeleteBucket",
+              + "s3:DeleteBucketPolicy",
+              + "s3:DeleteObject",
+              + "s3:DeleteObjectVersion",
+              + "s3:PutObjectLegalHold",
+              + "s3:PutObjectRetention",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + (known after apply),
+              + (known after apply),
+            ]
+          + sid       = "DenyErasingLogHistory"
+        }
+      + statement {
+          + actions   = [
+              + "s3:BypassGovernanceRetention",
+              + "s3:Delete*",
+              + "s3:Put*",
+              + "s3:ReplicateObject",
+              + "s3:RestoreObject",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "arn:aws:s3:::zenith-cloudtrail-843079023036",
+              + "arn:aws:s3:::zenith-cloudtrail-843079023036/*",
+            ]
+          + sid       = "DenyWritingOrErasingEvidence"
+        }
+      + statement {
+          + actions   = [
+              + "ssm:DeleteParameter",
+              + "ssm:DeleteParameters",
+              + "ssm:LabelParameterVersion",
+              + "ssm:PutParameter",
+              + "ssm:UnlabelParameterVersion",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "DenyUnPausingDeploys"
+        }
+      + statement {
+          + actions   = [
+              + "iam:AttachRolePolicy",
+              + "iam:DeleteRole",
+              + "iam:DeleteRolePolicy",
+              + "iam:DetachRolePolicy",
+              + "iam:PutRolePermissionsBoundary",
+              + "iam:PutRolePolicy",
+              + "iam:UpdateAssumeRolePolicy",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "arn:aws:iam::843079023036:role/zenith-main-deploy",
+              + "arn:aws:iam::843079023036:role/zenith-main-terraform-exec",
+            ]
+          + sid       = "DenyModifyingThePipelineRoles"
+        }
+      + statement {
+          + actions   = [
+              + "iam:*",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "arn:aws:iam::843079023036:role/zenith-break-glass",
+            ]
+          + sid       = "DenyTouchingTheRecoveryPath"
+        }
+      + statement {
+          + actions   = [
+              + "iam:CreateAccessKey",
+              + "iam:CreateLoginProfile",
+              + "iam:CreateSAMLProvider",
+              + "iam:CreateServiceSpecificCredential",
+              + "iam:CreateUser",
+              + "iam:ResetServiceSpecificCredential",
+              + "iam:UpdateLoginProfile",
+              + "iam:UpdateSAMLProvider",
+              + "iam:UploadSSHPublicKey",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "DenyLongLivedCredentials"
+        }
+      + statement {
+          + actions   = [
+              + "iam:AttachRolePolicy",
+              + "iam:CreateRole",
+              + "iam:PutRolePermissionsBoundary",
+              + "iam:PutRolePolicy",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "arn:aws:iam::843079023036:role/*",
+            ]
+          + sid       = "DenyCreatingRolesOutsideTheBoundary"
+
+          + condition {
+              + test     = "StringNotEquals"
+              + values   = [
+                  + "arn:aws:iam::843079023036:policy/zenith-main-platform-boundary",
+                ]
+              + variable = "iam:PermissionsBoundary"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "iam:DeleteRolePermissionsBoundary",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "arn:aws:iam::843079023036:role/*",
+            ]
+          + sid       = "DenyRemovingTheBoundary"
+        }
+      + statement {
+          + actions   = [
+              + "iam:CreatePolicyVersion",
+              + "iam:DeletePolicy",
+              + "iam:DeletePolicyVersion",
+              + "iam:SetDefaultPolicyVersion",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "arn:aws:iam::843079023036:policy/zenith-main-platform-boundary",
+            ]
+          + sid       = "DenyRewritingTheBoundaryPolicy"
+        }
+      + statement {
+          + actions   = [
+              + "iam:AttachGroupPolicy",
+              + "iam:AttachRolePolicy",
+              + "iam:AttachUserPolicy",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "DenyAttachingAdministrativePolicies"
+
+          + condition {
+              + test     = "ArnLike"
+              + values   = [
+                  + "arn:aws:iam::aws:policy/AdministratorAccess",
+                  + "arn:aws:iam::aws:policy/IAMFullAccess",
+                  + "arn:aws:iam::aws:policy/job-function/*",
+                ]
+              + variable = "iam:PolicyARN"
+            }
+        }
+      + statement {
+          + actions       = [
+              + "iam:AttachGroupPolicy",
+              + "iam:AttachRolePolicy",
+              + "iam:AttachUserPolicy",
+            ]
+          + effect        = "Deny"
+          + not_resources = [
+              + "arn:aws:iam::843079023036:role/zenith-main-terraform-exec",
+            ]
+          + sid           = "DenyAttachingPowerUserToAnythingElse"
+
+          + condition {
+              + test     = "ArnEquals"
+              + values   = [
+                  + "arn:aws:iam::aws:policy/PowerUserAccess",
+                ]
+              + variable = "iam:PolicyARN"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "sts:AssumeRole",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "DenyAssumingOtherRoles"
+        }
+      + statement {
+          + actions   = [
+              + "access-analyzer:DeleteAnalyzer",
+              + "cloudtrail:DeleteEventDataStore",
+              + "cloudtrail:DeleteTrail",
+              + "cloudtrail:StopLogging",
+              + "cloudtrail:UpdateEventDataStore",
+              + "config:DeleteConfigRule",
+              + "config:DeleteConfigurationRecorder",
+              + "config:DeleteDeliveryChannel",
+              + "config:DeleteRetentionConfiguration",
+              + "config:StopConfigurationRecorder",
+              + "guardduty:ArchiveFindings",
+              + "guardduty:DeleteDetector",
+              + "guardduty:DeleteMembers",
+              + "guardduty:DeletePublishingDestination",
+              + "guardduty:StopMonitoringMembers",
+              + "guardduty:UpdateFindingsFeedback",
+              + "guardduty:UpdatePublishingDestination",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "DenyStoppingOrErasingDetection"
+        }
+      + statement {
+          + actions   = [
+              + "account:*",
+              + "iam:DeleteAccountPasswordPolicy",
+              + "organizations:*",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "DenyAccountAndOrganizationChanges"
+        }
+    }
+
+  # module.cicd_identity.data.aws_iam_policy_document.terraform_exec will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "terraform_exec" {
+      + id                      = (known after apply)
+      + json                    = (known after apply)
+      + minified_json           = (known after apply)
+      + source_policy_documents = [
+          + (known after apply),
+        ]
+
+      + statement {
+          + actions   = [
+              + "iam:AttachRolePolicy",
+              + "iam:CreateRole",
+              + "iam:DeleteRole",
+              + "iam:DeleteRolePolicy",
+              + "iam:DetachRolePolicy",
+              + "iam:GetRole",
+              + "iam:GetRolePolicy",
+              + "iam:ListAttachedRolePolicies",
+              + "iam:ListInstanceProfilesForRole",
+              + "iam:ListRolePolicies",
+              + "iam:ListRoleTags",
+              + "iam:ListRoles",
+              + "iam:PutRolePermissionsBoundary",
+              + "iam:PutRolePolicy",
+              + "iam:TagRole",
+              + "iam:UntagRole",
+              + "iam:UpdateAssumeRolePolicy",
+              + "iam:UpdateRole",
+              + "iam:UpdateRoleDescription",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + "arn:aws:iam::843079023036:role/AmazonEKS*",
+              + "arn:aws:iam::843079023036:role/zenith-main-*",
+            ]
+          + sid       = "ManagePlatformIamRoles"
+        }
+      + statement {
+          + actions   = [
+              + "iam:PassRole",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + "arn:aws:iam::843079023036:role/AmazonEKS*",
+              + "arn:aws:iam::843079023036:role/zenith-main-*",
+            ]
+          + sid       = "PassPlatformRolesToPlatformServices"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "eks.amazonaws.com",
+                  + "eks-nodegroup.amazonaws.com",
+                  + "ec2.amazonaws.com",
+                ]
+              + variable = "iam:PassedToService"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "iam:CreatePolicy",
+              + "iam:CreatePolicyVersion",
+              + "iam:DeletePolicy",
+              + "iam:DeletePolicyVersion",
+              + "iam:GetPolicy",
+              + "iam:GetPolicyVersion",
+              + "iam:ListEntitiesForPolicy",
+              + "iam:ListPolicies",
+              + "iam:ListPolicyTags",
+              + "iam:ListPolicyVersions",
+              + "iam:SetDefaultPolicyVersion",
+              + "iam:TagPolicy",
+              + "iam:UntagPolicy",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + "arn:aws:iam::843079023036:policy/zenith-main-*",
+            ]
+          + sid       = "ManagePlatformIamPolicies"
+        }
+      + statement {
+          + actions   = [
+              + "iam:CreateOpenIDConnectProvider",
+              + "iam:DeleteOpenIDConnectProvider",
+              + "iam:GetOpenIDConnectProvider",
+              + "iam:ListOpenIDConnectProviders",
+              + "iam:TagOpenIDConnectProvider",
+              + "iam:UpdateOpenIDConnectProviderThumbprint",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + "*",
+            ]
+          + sid       = "ManagePlatformOidcProvider"
+        }
+    }
+
+  # module.cicd_identity.data.aws_iam_policy_document.trust["deploy"] will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "trust" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions = [
+              + "sts:AssumeRoleWithWebIdentity",
+            ]
+          + effect  = "Allow"
+          + sid     = "AllowGitHubWorkflow"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "github-hosted",
+                ]
+              + variable = "token.actions.githubusercontent.com:runner_environment"
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "repo:sudores/test-task_netz.com:environment:main",
+                ]
+              + variable = "token.actions.githubusercontent.com:sub"
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "sts.amazonaws.com",
+                ]
+              + variable = "token.actions.githubusercontent.com:aud"
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "sudores/test-task_netz.com/.github/workflows/deploy.yml@refs/heads/main",
+                  + "sudores/test-task_netz.com/.github/workflows/ci.yml@refs/heads/main",
+                ]
+              + variable = "token.actions.githubusercontent.com:job_workflow_ref"
+            }
+
+          + principals {
+              + identifiers = [
+                  + (known after apply),
+                ]
+              + type        = "Federated"
+            }
+        }
+    }
+
+  # module.cicd_identity.data.aws_iam_policy_document.trust["terraform"] will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "trust" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions = [
+              + "sts:AssumeRoleWithWebIdentity",
+            ]
+          + effect  = "Allow"
+          + sid     = "AllowGitHubWorkflow"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "github-hosted",
+                ]
+              + variable = "token.actions.githubusercontent.com:runner_environment"
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "repo:sudores/test-task_netz.com:environment:main",
+                ]
+              + variable = "token.actions.githubusercontent.com:sub"
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "sts.amazonaws.com",
+                ]
+              + variable = "token.actions.githubusercontent.com:aud"
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "sudores/test-task_netz.com/.github/workflows/terraform.yml@refs/heads/main",
+                ]
+              + variable = "token.actions.githubusercontent.com:job_workflow_ref"
+            }
+
+          + principals {
+              + identifiers = [
+                  + (known after apply),
+                ]
+              + type        = "Federated"
+            }
+        }
+    }
+
+  # module.cicd_identity.aws_iam_openid_connect_provider.github will be created
+  + resource "aws_iam_openid_connect_provider" "github" {
+      + arn             = (known after apply)
+      + client_id_list  = [
+          + "sts.amazonaws.com",
+        ]
+      + id              = (known after apply)
+      + tags            = {
+          + "Component" = "cicd-identity"
+        }
+      + tags_all        = {
+          + "Component"   = "cicd-identity"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + thumbprint_list = [
+          + "6938fd4d98bab03faadb97b34396831e3780aea1",
+          + "1c58a3a8518e8759bf075b76b750d4f2df264fee",
+        ]
+      + url             = "https://token.actions.githubusercontent.com"
+    }
+
+  # module.cicd_identity.aws_iam_policy.boundary will be created
+  + resource "aws_iam_policy" "boundary" {
+      + arn              = (known after apply)
+      + attachment_count = (known after apply)
+      + description      = "Permissions boundary carried by every role this platform creates. See modules/cicd-identity/main.tf for why each deny is in it."
+      + id               = (known after apply)
+      + name             = "zenith-main-platform-boundary"
+      + name_prefix      = (known after apply)
+      + path             = "/"
+      + policy           = (known after apply)
+      + policy_id        = (known after apply)
+      + tags             = {
+          + "Component" = "cicd-identity"
+        }
+      + tags_all         = {
+          + "Component"   = "cicd-identity"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.cicd_identity.aws_iam_role.deploy will be created
+  + resource "aws_iam_role" "deploy" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = (known after apply)
+      + create_date           = (known after apply)
+      + description           = "Pushes signed images from .github/workflows/deploy.yml, .github/workflows/ci.yml"
+      + force_detach_policies = false
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = "zenith-main-deploy"
+      + name_prefix           = (known after apply)
+      + path                  = "/"
+      + permissions_boundary  = (known after apply)
+      + tags                  = {
+          + "Component" = "cicd-identity"
+        }
+      + tags_all              = {
+          + "Component"   = "cicd-identity"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.cicd_identity.aws_iam_role.terraform_exec will be created
+  + resource "aws_iam_role" "terraform_exec" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = (known after apply)
+      + create_date           = (known after apply)
+      + description           = "Applies the platform stack from .github/workflows/terraform.yml"
+      + force_detach_policies = false
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = "zenith-main-terraform-exec"
+      + name_prefix           = (known after apply)
+      + path                  = "/"
+      + permissions_boundary  = (known after apply)
+      + tags                  = {
+          + "Component" = "cicd-identity"
+        }
+      + tags_all              = {
+          + "Component"   = "cicd-identity"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.cicd_identity.aws_iam_role_policy.deploy will be created
+  + resource "aws_iam_role_policy" "deploy" {
+      + id          = (known after apply)
+      + name        = "publish-artifacts"
+      + name_prefix = (known after apply)
+      + policy      = (known after apply)
+      + role        = (known after apply)
+    }
+
+  # module.cicd_identity.aws_iam_role_policy.terraform_exec will be created
+  + resource "aws_iam_role_policy" "terraform_exec" {
+      + id          = (known after apply)
+      + name        = "platform-iam-and-deny-boundary"
+      + name_prefix = (known after apply)
+      + policy      = (known after apply)
+      + role        = (known after apply)
+    }
+
+  # module.cicd_identity.aws_iam_role_policy_attachment.terraform_exec_power will be created
+  + resource "aws_iam_role_policy_attachment" "terraform_exec_power" {
+      + id         = (known after apply)
+      + policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+      + role       = "zenith-main-terraform-exec"
+    }
+
+  # module.cluster.aws_ebs_encryption_by_default.this[0] will be created
+  + resource "aws_ebs_encryption_by_default" "this" {
+      + enabled = true
+      + id      = (known after apply)
+      + region  = "eu-central-1"
+    }
+
+  # module.detection.data.aws_iam_policy_document.alerts will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "alerts" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "SNS:Publish",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "AllowEventBridgeToPublish"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "843079023036",
+                ]
+              + variable = "aws:SourceAccount"
+            }
+
+          + principals {
+              + identifiers = [
+                  + "events.amazonaws.com",
+                ]
+              + type        = "Service"
+            }
+        }
+    }
+
+  # module.detection.data.aws_iam_policy_document.global_alerts will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "global_alerts" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "SNS:Publish",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "AllowEventBridgeToPublish"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "843079023036",
+                ]
+              + variable = "aws:SourceAccount"
+            }
+
+          + principals {
+              + identifiers = [
+                  + "events.amazonaws.com",
+                ]
+              + type        = "Service"
+            }
+        }
+    }
+
+  # module.detection.aws_cloudwatch_event_rule.guardduty_findings will be created
+  + resource "aws_cloudwatch_event_rule" "guardduty_findings" {
+      + arn            = (known after apply)
+      + description    = "GuardDuty findings of medium severity and above"
+      + event_bus_name = "default"
+      + event_pattern  = jsonencode(
+            {
+              + detail      = {
+                  + severity = [
+                      + {
+                          + numeric = [
+                              + ">=",
+                              + 4,
+                            ]
+                        },
+                    ]
+                }
+              + detail-type = [
+                  + "GuardDuty Finding",
+                ]
+              + source      = [
+                  + "aws.guardduty",
+                ]
+            }
+        )
+      + force_destroy  = false
+      + id             = (known after apply)
+      + name           = "zenith-main-guardduty-findings"
+      + name_prefix    = (known after apply)
+      + region         = "eu-central-1"
+      + tags           = {
+          + "Component" = "detection"
+        }
+      + tags_all       = {
+          + "Component"   = "detection"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.detection.aws_cloudwatch_event_target.guardduty_findings will be created
+  + resource "aws_cloudwatch_event_target" "guardduty_findings" {
+      + arn            = (known after apply)
+      + event_bus_name = "default"
+      + force_destroy  = false
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + rule           = "zenith-main-guardduty-findings"
+      + target_id      = "sns"
+    }
+
+  # module.detection.aws_guardduty_detector.this will be created
+  + resource "aws_guardduty_detector" "this" {
+      + account_id                   = (known after apply)
+      + arn                          = (known after apply)
+      + enable                       = true
+      + finding_publishing_frequency = "FIFTEEN_MINUTES"
+      + id                           = (known after apply)
+      + region                       = "eu-central-1"
+      + tags                         = {
+          + "Component" = "detection"
+        }
+      + tags_all                     = {
+          + "Component"   = "detection"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+
+      + datasources (known after apply)
+    }
+
+  # module.detection.aws_guardduty_detector_feature.this["EBS_MALWARE_PROTECTION"] will be created
+  + resource "aws_guardduty_detector_feature" "this" {
+      + detector_id = (known after apply)
+      + id          = (known after apply)
+      + name        = "EBS_MALWARE_PROTECTION"
+      + region      = "eu-central-1"
+      + status      = "ENABLED"
+
+      + additional_configuration (known after apply)
+    }
+
+  # module.detection.aws_guardduty_detector_feature.this["EKS_AUDIT_LOGS"] will be created
+  + resource "aws_guardduty_detector_feature" "this" {
+      + detector_id = (known after apply)
+      + id          = (known after apply)
+      + name        = "EKS_AUDIT_LOGS"
+      + region      = "eu-central-1"
+      + status      = "ENABLED"
+
+      + additional_configuration (known after apply)
+    }
+
+  # module.detection.aws_guardduty_detector_feature.this["LAMBDA_NETWORK_LOGS"] will be created
+  + resource "aws_guardduty_detector_feature" "this" {
+      + detector_id = (known after apply)
+      + id          = (known after apply)
+      + name        = "LAMBDA_NETWORK_LOGS"
+      + region      = "eu-central-1"
+      + status      = "ENABLED"
+
+      + additional_configuration (known after apply)
+    }
+
+  # module.detection.aws_guardduty_detector_feature.this["RUNTIME_MONITORING"] will be created
+  + resource "aws_guardduty_detector_feature" "this" {
+      + detector_id = (known after apply)
+      + id          = (known after apply)
+      + name        = "RUNTIME_MONITORING"
+      + region      = "eu-central-1"
+      + status      = "ENABLED"
+
+      + additional_configuration {
+          + name   = "EKS_ADDON_MANAGEMENT"
+          + status = "ENABLED"
+        }
+    }
+
+  # module.detection.aws_guardduty_detector_feature.this["S3_DATA_EVENTS"] will be created
+  + resource "aws_guardduty_detector_feature" "this" {
+      + detector_id = (known after apply)
+      + id          = (known after apply)
+      + name        = "S3_DATA_EVENTS"
+      + region      = "eu-central-1"
+      + status      = "ENABLED"
+
+      + additional_configuration (known after apply)
+    }
+
+  # module.detection.aws_sns_topic.alerts will be created
+  + resource "aws_sns_topic" "alerts" {
+      + arn                         = (known after apply)
+      + beginning_archive_time      = (known after apply)
+      + content_based_deduplication = false
+      + fifo_throughput_scope       = (known after apply)
+      + fifo_topic                  = false
+      + id                          = (known after apply)
+      + kms_master_key_id           = (known after apply)
+      + maximum_message_size        = (known after apply)
+      + name                        = "zenith-main-security-alerts"
+      + name_prefix                 = (known after apply)
+      + owner                       = (known after apply)
+      + policy                      = (known after apply)
+      + region                      = "eu-central-1"
+      + signature_version           = (known after apply)
+      + tags                        = {
+          + "Component" = "detection"
+        }
+      + tags_all                    = {
+          + "Component"   = "detection"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + tracing_config              = (known after apply)
+    }
+
+  # module.detection.aws_sns_topic.global_alerts will be created
+  + resource "aws_sns_topic" "global_alerts" {
+      + arn                         = (known after apply)
+      + beginning_archive_time      = (known after apply)
+      + content_based_deduplication = false
+      + fifo_throughput_scope       = (known after apply)
+      + fifo_topic                  = false
+      + id                          = (known after apply)
+      + maximum_message_size        = (known after apply)
+      + name                        = "zenith-main-security-alerts-global"
+      + name_prefix                 = (known after apply)
+      + owner                       = (known after apply)
+      + policy                      = (known after apply)
+      + region                      = "us-east-1"
+      + signature_version           = (known after apply)
+      + tags                        = {
+          + "Component" = "detection"
+        }
+      + tags_all                    = {
+          + "Component"   = "detection"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + tracing_config              = (known after apply)
+    }
+
+  # module.detection.aws_sns_topic_policy.alerts will be created
+  + resource "aws_sns_topic_policy" "alerts" {
+      + arn    = (known after apply)
+      + id     = (known after apply)
+      + owner  = (known after apply)
+      + policy = (known after apply)
+      + region = "eu-central-1"
+    }
+
+  # module.detection.aws_sns_topic_policy.global_alerts will be created
+  + resource "aws_sns_topic_policy" "global_alerts" {
+      + arn    = (known after apply)
+      + id     = (known after apply)
+      + owner  = (known after apply)
+      + policy = (known after apply)
+      + region = "us-east-1"
+    }
+
+  # module.detection.aws_sns_topic_subscription.alerts_email["platform-oncall@zenith-ai.example"] will be created
+  + resource "aws_sns_topic_subscription" "alerts_email" {
+      + arn                             = (known after apply)
+      + confirmation_timeout_in_minutes = 1
+      + confirmation_was_authenticated  = (known after apply)
+      + endpoint                        = "platform-oncall@zenith-ai.example"
+      + endpoint_auto_confirms          = false
+      + filter_policy_scope             = (known after apply)
+      + id                              = (known after apply)
+      + owner_id                        = (known after apply)
+      + pending_confirmation            = (known after apply)
+      + protocol                        = "email"
+      + raw_message_delivery            = false
+      + region                          = "eu-central-1"
+      + topic_arn                       = (known after apply)
+    }
+
+  # module.detection.aws_sns_topic_subscription.global_alerts_email["platform-oncall@zenith-ai.example"] will be created
+  + resource "aws_sns_topic_subscription" "global_alerts_email" {
+      + arn                             = (known after apply)
+      + confirmation_timeout_in_minutes = 1
+      + confirmation_was_authenticated  = (known after apply)
+      + endpoint                        = "platform-oncall@zenith-ai.example"
+      + endpoint_auto_confirms          = false
+      + filter_policy_scope             = (known after apply)
+      + id                              = (known after apply)
+      + owner_id                        = (known after apply)
+      + pending_confirmation            = (known after apply)
+      + protocol                        = "email"
+      + raw_message_delivery            = false
+      + region                          = "us-east-1"
+      + topic_arn                       = (known after apply)
+    }
+
+  # module.edge.cloudflare_ruleset.cache will be created
+  + resource "cloudflare_ruleset" "cache" {
+      + description  = "Cache assets hard, never cache the API"
+      + id           = (known after apply)
+      + kind         = "zone"
+      + last_updated = (known after apply)
+      + name         = "cache-policy"
+      + phase        = "http_request_cache_settings"
+      + rules        = [
+          + {
+              + action            = "set_cache_settings"
+              + action_parameters = {
+                  + browser_ttl = {
+                      + default = 86400
+                      + mode    = "respect_origin"
+                    }
+                  + cache       = true
+                  + edge_ttl    = {
+                      + default = 86400
+                      + mode    = "respect_origin"
+                    }
+                  + serve_stale = {
+                      + disable_stale_while_updating = false
+                    }
+                }
+              + description       = "Cache immutable assets at the edge"
+              + enabled           = true
+              + expression        = "starts_with(http.request.uri.path, \"/assets/\")"
+              + id                = (known after apply)
+              + logging           = (known after apply)
+              + ref               = (known after apply)
+            },
+          + {
+              + action            = "set_cache_settings"
+              + action_parameters = {
+                  + cache = false
+                }
+              + description       = "Never cache API responses"
+              + enabled           = true
+              + expression        = "starts_with(http.request.uri.path, \"/api/\")"
+              + id                = (known after apply)
+              + logging           = (known after apply)
+              + ref               = (known after apply)
+            },
+        ]
+      + version      = (known after apply)
+      + zone_id      = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_ruleset.operational_paths[0] will be created
+  + resource "cloudflare_ruleset" "operational_paths" {
+      + description  = "Refuse the service's operational endpoints at the edge"
+      + id           = (known after apply)
+      + kind         = "zone"
+      + last_updated = (known after apply)
+      + name         = "operational-endpoints"
+      + phase        = "http_request_firewall_custom"
+      + rules        = [
+          + {
+              + action            = "block"
+              + action_parameters = {}
+              + description       = "Block operational endpoints that have no internet consumer"
+              + enabled           = true
+              + expression        = "starts_with(http.request.uri.path, \"/metrics\")"
+              + id                = (known after apply)
+              + logging           = (known after apply)
+              + ref               = (known after apply)
+            },
+        ]
+      + version      = (known after apply)
+      + zone_id      = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_ruleset.rate_limit will be created
+  + resource "cloudflare_ruleset" "rate_limit" {
+      + description  = "Per-IP rate limits on the checkout API and its operational endpoints"
+      + id           = (known after apply)
+      + kind         = "zone"
+      + last_updated = (known after apply)
+      + name         = "api-rate-limit"
+      + phase        = "http_ratelimit"
+      + rules        = [
+          + {
+              + action            = "block"
+              + action_parameters = {}
+              + description       = "Rate limit the API path per client IP"
+              + enabled           = true
+              + expression        = "starts_with(http.request.uri.path, \"/api/\")"
+              + id                = (known after apply)
+              + logging           = (known after apply)
+              + ratelimit         = {
+                  + characteristics     = [
+                      + "ip.src",
+                      + "cf.colo.id",
+                    ]
+                  + mitigation_timeout  = 60
+                  + period              = 60
+                  + requests_per_period = 300
+                  + requests_to_origin  = false
+                }
+              + ref               = (known after apply)
+            },
+          + {
+              + action            = "block"
+              + action_parameters = {}
+              + description       = "Rate limit the operational endpoints per client IP"
+              + enabled           = true
+              + expression        = "starts_with(http.request.uri.path, \"/version\")"
+              + id                = (known after apply)
+              + logging           = (known after apply)
+              + ratelimit         = {
+                  + characteristics     = [
+                      + "ip.src",
+                      + "cf.colo.id",
+                    ]
+                  + mitigation_timeout  = 60
+                  + period              = 60
+                  + requests_per_period = 30
+                  + requests_to_origin  = false
+                }
+              + ref               = (known after apply)
+            },
+        ]
+      + version      = (known after apply)
+      + zone_id      = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_ruleset.waf[0] will be created
+  + resource "cloudflare_ruleset" "waf" {
+      + description  = "Cloudflare managed rules for the checkout platform"
+      + id           = (known after apply)
+      + kind         = "zone"
+      + last_updated = (known after apply)
+      + name         = "managed-rules"
+      + phase        = "http_request_firewall_managed"
+      + rules        = [
+          + {
+              + action            = "execute"
+              + action_parameters = {
+                  + id = "efb7b8c949ac4650a09736fc376e9aee"
+                }
+              + description       = "Execute managed ruleset efb7b8c949ac4650a09736fc376e9aee"
+              + enabled           = true
+              + expression        = "true"
+              + id                = (known after apply)
+              + logging           = {
+                  + enabled = true
+                }
+              + ref               = (known after apply)
+            },
+        ]
+      + version      = (known after apply)
+      + zone_id      = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_zone_setting.always_use_https will be created
+  + resource "cloudflare_zone_setting" "always_use_https" {
+      + editable       = (known after apply)
+      + enabled        = (known after apply)
+      + id             = (known after apply)
+      + modified_on    = (known after apply)
+      + setting_id     = "always_use_https"
+      + time_remaining = (known after apply)
+      + value          = "on"
+      + zone_id        = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_zone_setting.authenticated_origin_pulls[0] will be created
+  + resource "cloudflare_zone_setting" "authenticated_origin_pulls" {
+      + editable       = (known after apply)
+      + enabled        = (known after apply)
+      + id             = (known after apply)
+      + modified_on    = (known after apply)
+      + setting_id     = "tls_client_auth"
+      + time_remaining = (known after apply)
+      + value          = "on"
+      + zone_id        = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_zone_setting.min_tls_version will be created
+  + resource "cloudflare_zone_setting" "min_tls_version" {
+      + editable       = (known after apply)
+      + enabled        = (known after apply)
+      + id             = (known after apply)
+      + modified_on    = (known after apply)
+      + setting_id     = "min_tls_version"
+      + time_remaining = (known after apply)
+      + value          = "1.2"
+      + zone_id        = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_zone_setting.security_header will be created
+  + resource "cloudflare_zone_setting" "security_header" {
+      + editable       = (known after apply)
+      + enabled        = (known after apply)
+      + id             = (known after apply)
+      + modified_on    = (known after apply)
+      + setting_id     = "security_header"
+      + time_remaining = (known after apply)
+      + value          = {
+          + strict_transport_security = {
+              + enabled            = true
+              + include_subdomains = true
+              + max_age            = 31536000
+              + nosniff            = true
+              + preload            = false
+            }
+        }
+      + zone_id        = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_zone_setting.ssl will be created
+  + resource "cloudflare_zone_setting" "ssl" {
+      + editable       = (known after apply)
+      + enabled        = (known after apply)
+      + id             = (known after apply)
+      + modified_on    = (known after apply)
+      + setting_id     = "ssl"
+      + time_remaining = (known after apply)
+      + value          = "strict"
+      + zone_id        = "cf111111111111111111111111111111"
+    }
+
+  # module.edge.cloudflare_zone_setting.tls_1_3 will be created
+  + resource "cloudflare_zone_setting" "tls_1_3" {
+      + editable       = (known after apply)
+      + enabled        = (known after apply)
+      + id             = (known after apply)
+      + modified_on    = (known after apply)
+      + setting_id     = "tls_1_3"
+      + time_remaining = (known after apply)
+      + value          = "on"
+      + zone_id        = "cf111111111111111111111111111111"
+    }
+
+  # module.gitops.helm_release.argocd will be created
+  + resource "helm_release" "argocd" {
+      + atomic                     = true
+      + chart                      = "argo-cd"
+      + cleanup_on_fail            = true
+      + create_namespace           = true
+      + dependency_update          = false
+      + disable_crd_hooks          = false
+      + disable_openapi_validation = false
+      + disable_webhooks           = false
+      + force_update               = false
+      + id                         = (known after apply)
+      + lint                       = false
+      + manifest                   = (known after apply)
+      + max_history                = 0
+      + metadata                   = (known after apply)
+      + name                       = "argo-cd"
+      + namespace                  = "argocd"
+      + pass_credentials           = false
+      + recreate_pods              = false
+      + render_subchart_notes      = true
+      + replace                    = false
+      + repository                 = "https://argoproj.github.io/argo-helm"
+      + reset_values               = false
+      + reuse_values               = false
+      + skip_crds                  = false
+      + status                     = "deployed"
+      + timeout                    = 900
+      + values                     = [
+          + <<-EOT
+                "applicationSet":
+                  "replicas": 2
+                "configs":
+                  "cm":
+                    "admin.enabled": "false"
+                    "application.resourceTrackingMethod": "annotation"
+                    "exec.enabled": "false"
+                    "timeout.reconciliation": "180s"
+                  "gpg":
+                    "keys": {}
+                  "params":
+                    "controller.diff.server.side": "true"
+                  "rbac":
+                    "policy.csv": |
+                      p, role:platform-admin, applications, *, platform/*, allow
+                      p, role:platform-admin, applications, *, platform-root/*, allow
+                      p, role:platform-admin, applications, *, platform-tenants/*, allow
+                      p, role:platform-admin, repositories, *, *, allow
+                      p, role:platform-admin, clusters, get, *, allow
+                      p, role:platform-admin, projects, get, *, allow
+                      p, role:platform-admin, accounts, get, *, allow
+                
+                      p, role:release-manager, applications, get, platform/*, allow
+                      p, role:release-manager, applications, sync, platform/*, allow
+                      p, role:release-manager, applications, action/*, platform/*, allow
+                      p, role:release-manager, logs, get, platform/*, allow
+                
+                      p, role:release-manager, applications, get, platform-tenants/*, allow
+                      p, role:release-manager, applications, sync, platform-tenants/*, allow
+                      p, role:release-manager, applications, action/*, platform-tenants/*, allow
+                      p, role:release-manager, logs, get, platform-tenants/*, allow
+                
+                      p, role:release-manager, applications, get, platform-root/*, allow
+                
+                      p, role:developer, applications, get, platform/*, allow
+                      p, role:developer, logs, get, platform/*, allow
+                      p, role:developer, applications, get, platform-tenants/*, allow
+                      p, role:developer, logs, get, platform-tenants/*, allow
+                      p, role:developer, applications, get, platform-root/*, allow
+                
+                      g, zenith:platform-admins, role:platform-admin
+                      g, zenith:release-managers, role:release-manager
+                      g, zenith:developers, role:developer
+                    "policy.default": ""
+                    "scopes": "[groups]"
+                "controller":
+                  "replicas": 2
+                "dex":
+                  "enabled": false
+                "global":
+                  "nodeSelector":
+                    "zenith.ai/pool": "platform"
+                  "tolerations":
+                  - "effect": "NoSchedule"
+                    "key": "zenith.ai/pool"
+                    "operator": "Equal"
+                    "value": "platform"
+                "notifications":
+                  "enabled": false
+                "redis":
+                  "enabled": false
+                "redis-ha":
+                  "enabled": true
+                "repoServer":
+                  "replicas": 2
+                "server":
+                  "replicas": 2
+                  "service":
+                    "type": "ClusterIP"
+            EOT,
+        ]
+      + verify                     = false
+      + version                    = "10.20.0"
+      + wait                       = true
+      + wait_for_jobs              = false
+    }
+
+  # module.gitops.helm_release.platform will be created
+  + resource "helm_release" "platform" {
+      + atomic                     = true
+      + chart                      = "modules/gitops/../../charts/platform"
+      + cleanup_on_fail            = true
+      + create_namespace           = false
+      + dependency_update          = false
+      + disable_crd_hooks          = false
+      + disable_openapi_validation = false
+      + disable_webhooks           = false
+      + force_update               = false
+      + id                         = (known after apply)
+      + lint                       = false
+      + manifest                   = (known after apply)
+      + max_history                = 0
+      + metadata                   = (known after apply)
+      + name                       = "platform"
+      + namespace                  = "argocd"
+      + pass_credentials           = false
+      + recreate_pods              = false
+      + render_subchart_notes      = true
+      + replace                    = false
+      + reset_values               = false
+      + reuse_values               = false
+      + skip_crds                  = false
+      + status                     = "deployed"
+      + timeout                    = 600
+      + values                     = (known after apply)
+      + verify                     = false
+      + version                    = (known after apply)
+      + wait                       = true
+      + wait_for_jobs              = false
+    }
+
+  # module.guardrails.data.aws_iam_policy_document.alerts will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "alerts" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "SNS:Publish",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "AllowBudgetsToPublish"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "843079023036",
+                ]
+              + variable = "aws:SourceAccount"
+            }
+
+          + principals {
+              + identifiers = [
+                  + "budgets.amazonaws.com",
+                ]
+              + type        = "Service"
+            }
+        }
+    }
+
+  # module.guardrails.data.aws_iam_policy_document.logs will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "logs" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "s3:PutObject",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "AllowS3LogDelivery"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "843079023036",
+                ]
+              + variable = "aws:SourceAccount"
+            }
+
+          + principals {
+              + identifiers = [
+                  + "logging.s3.amazonaws.com",
+                ]
+              + type        = "Service"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "s3:*",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + (known after apply),
+              + (known after apply),
+            ]
+          + sid       = "DenyUnencryptedTransport"
+
+          + condition {
+              + test     = "Bool"
+              + values   = [
+                  + "false",
+                ]
+              + variable = "aws:SecureTransport"
+            }
+
+          + principals {
+              + identifiers = [
+                  + "*",
+                ]
+              + type        = "*"
+            }
+        }
+    }
+
+  # module.guardrails.aws_budgets_budget.daily will be created
+  + resource "aws_budgets_budget" "daily" {
+      + account_id        = (known after apply)
+      + arn               = (known after apply)
+      + budget_type       = "COST"
+      + id                = (known after apply)
+      + limit_amount      = "250"
+      + limit_unit        = "USD"
+      + name              = "zenith-main-daily"
+      + name_prefix       = (known after apply)
+      + tags              = {
+          + "Component" = "guardrails"
+        }
+      + tags_all          = {
+          + "Component"   = "guardrails"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + time_period_end   = "2087-06-15_00:00"
+      + time_period_start = (known after apply)
+      + time_unit         = "DAILY"
+
+      + cost_filter (known after apply)
+
+      + cost_types (known after apply)
+
+      + notification {
+          + comparison_operator        = "GREATER_THAN"
+          + notification_type          = "ACTUAL"
+          + subscriber_email_addresses = [
+              + "platform-oncall@zenith-ai.example",
+            ]
+          + subscriber_sns_topic_arns  = (known after apply)
+          + threshold                  = 100
+          + threshold_type             = "PERCENTAGE"
+        }
+      + notification {
+          + comparison_operator        = "GREATER_THAN"
+          + notification_type          = "FORECASTED"
+          + subscriber_email_addresses = [
+              + "platform-oncall@zenith-ai.example",
+            ]
+          + subscriber_sns_topic_arns  = (known after apply)
+          + threshold                  = 80
+          + threshold_type             = "PERCENTAGE"
+        }
+    }
+
+  # module.guardrails.aws_kms_alias.alerts will be created
+  + resource "aws_kms_alias" "alerts" {
+      + arn            = (known after apply)
+      + id             = (known after apply)
+      + name           = "alias/zenith-main-alerts"
+      + name_prefix    = (known after apply)
+      + region         = "eu-central-1"
+      + target_key_arn = (known after apply)
+      + target_key_id  = (known after apply)
+    }
+
+  # module.guardrails.aws_kms_key.alerts will be created
+  + resource "aws_kms_key" "alerts" {
+      + arn                                = (known after apply)
+      + bypass_policy_lockout_safety_check = false
+      + customer_master_key_spec           = "SYMMETRIC_DEFAULT"
+      + deletion_window_in_days            = 30
+      + description                        = "Encryption for this account's alert topics"
+      + enable_key_rotation                = true
+      + id                                 = (known after apply)
+      + is_enabled                         = true
+      + key_id                             = (known after apply)
+      + key_usage                          = "ENCRYPT_DECRYPT"
+      + multi_region                       = (known after apply)
+      + policy                             = jsonencode(
+            {
+              + Statement = [
+                  + {
+                      + Action    = "kms:*"
+                      + Effect    = "Allow"
+                      + Principal = {
+                          + AWS = "arn:aws:iam::843079023036:root"
+                        }
+                      + Resource  = "*"
+                      + Sid       = "AllowAccountAdministration"
+                    },
+                  + {
+                      + Action    = [
+                          + "kms:GenerateDataKey*",
+                          + "kms:Decrypt",
+                        ]
+                      + Condition = {
+                          + StringEquals = {
+                              + "aws:SourceAccount" = "843079023036"
+                            }
+                        }
+                      + Effect    = "Allow"
+                      + Principal = {
+                          + Service = [
+                              + "events.amazonaws.com",
+                              + "budgets.amazonaws.com",
+                            ]
+                        }
+                      + Resource  = "*"
+                      + Sid       = "AllowAlertPublishersToEncrypt"
+                    },
+                ]
+              + Version   = "2012-10-17"
+            }
+        )
+      + region                             = "eu-central-1"
+      + rotation_period_in_days            = 365
+      + tags                               = {
+          + "Component" = "guardrails"
+        }
+      + tags_all                           = {
+          + "Component"   = "guardrails"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.guardrails.aws_s3_bucket.logs will be created
+  + resource "aws_s3_bucket" "logs" {
+      + acceleration_status         = (known after apply)
+      + acl                         = (known after apply)
+      + arn                         = (known after apply)
+      + bucket                      = "zenith-main-logs-eu-central-1"
+      + bucket_domain_name          = (known after apply)
+      + bucket_namespace            = (known after apply)
+      + bucket_prefix               = (known after apply)
+      + bucket_region               = (known after apply)
+      + bucket_regional_domain_name = (known after apply)
+      + force_destroy               = false
+      + hosted_zone_id              = (known after apply)
+      + id                          = (known after apply)
+      + object_lock_enabled         = (known after apply)
+      + policy                      = (known after apply)
+      + region                      = "eu-central-1"
+      + request_payer               = (known after apply)
+      + tags                        = {
+          + "Component" = "guardrails"
+        }
+      + tags_all                    = {
+          + "Component"   = "guardrails"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + website_domain              = (known after apply)
+      + website_endpoint            = (known after apply)
+
+      + cors_rule (known after apply)
+
+      + grant (known after apply)
+
+      + lifecycle_rule (known after apply)
+
+      + logging (known after apply)
+
+      + object_lock_configuration (known after apply)
+
+      + replication_configuration (known after apply)
+
+      + server_side_encryption_configuration (known after apply)
+
+      + versioning (known after apply)
+
+      + website (known after apply)
+    }
+
+  # module.guardrails.aws_s3_bucket_lifecycle_configuration.logs will be created
+  + resource "aws_s3_bucket_lifecycle_configuration" "logs" {
+      + bucket                                 = (known after apply)
+      + expected_bucket_owner                  = (known after apply)
+      + id                                     = (known after apply)
+      + region                                 = "eu-central-1"
+      + transition_default_minimum_object_size = "all_storage_classes_128K"
+
+      + rule {
+          + id     = "expire-logs"
+          + status = "Enabled"
+            # (1 unchanged attribute hidden)
+
+          + expiration {
+              + days                         = 90
+              + expired_object_delete_marker = false
+            }
+
+          + filter {
+                # (1 unchanged attribute hidden)
+            }
+
+          + noncurrent_version_expiration {
+              + noncurrent_days = 7
+            }
+        }
+    }
+
+  # module.guardrails.aws_s3_bucket_ownership_controls.logs will be created
+  + resource "aws_s3_bucket_ownership_controls" "logs" {
+      + bucket = (known after apply)
+      + id     = (known after apply)
+      + region = "eu-central-1"
+
+      + rule {
+          + object_ownership = "BucketOwnerEnforced"
+        }
+    }
+
+  # module.guardrails.aws_s3_bucket_policy.logs will be created
+  + resource "aws_s3_bucket_policy" "logs" {
+      + bucket = (known after apply)
+      + id     = (known after apply)
+      + policy = (known after apply)
+      + region = "eu-central-1"
+    }
+
+  # module.guardrails.aws_s3_bucket_public_access_block.logs will be created
+  + resource "aws_s3_bucket_public_access_block" "logs" {
+      + block_public_acls       = true
+      + block_public_policy     = true
+      + bucket                  = (known after apply)
+      + id                      = (known after apply)
+      + ignore_public_acls      = true
+      + region                  = "eu-central-1"
+      + restrict_public_buckets = true
+    }
+
+  # module.guardrails.aws_s3_bucket_server_side_encryption_configuration.logs will be created
+  + resource "aws_s3_bucket_server_side_encryption_configuration" "logs" {
+      + bucket = (known after apply)
+      + id     = (known after apply)
+      + region = "eu-central-1"
+
+      + rule {
+          + blocked_encryption_types = (known after apply)
+          + bucket_key_enabled       = (known after apply)
+
+          + apply_server_side_encryption_by_default {
+              + kms_master_key_id = (known after apply)
+              + sse_algorithm     = "AES256"
+            }
+        }
+    }
+
+  # module.guardrails.aws_s3_bucket_versioning.logs will be created
+  + resource "aws_s3_bucket_versioning" "logs" {
+      + bucket = (known after apply)
+      + id     = (known after apply)
+      + region = "eu-central-1"
+
+      + versioning_configuration {
+          + mfa_delete = (known after apply)
+          + status     = "Enabled"
+        }
+    }
+
+  # module.guardrails.aws_sns_topic.alerts will be created
+  + resource "aws_sns_topic" "alerts" {
+      + arn                         = (known after apply)
+      + beginning_archive_time      = (known after apply)
+      + content_based_deduplication = false
+      + fifo_throughput_scope       = (known after apply)
+      + fifo_topic                  = false
+      + id                          = (known after apply)
+      + kms_master_key_id           = (known after apply)
+      + maximum_message_size        = (known after apply)
+      + name                        = "zenith-main-cost-alerts"
+      + name_prefix                 = (known after apply)
+      + owner                       = (known after apply)
+      + policy                      = (known after apply)
+      + region                      = "eu-central-1"
+      + signature_version           = (known after apply)
+      + tags                        = {
+          + "Component" = "guardrails"
+        }
+      + tags_all                    = {
+          + "Component"   = "guardrails"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + tracing_config              = (known after apply)
+    }
+
+  # module.guardrails.aws_sns_topic_policy.alerts will be created
+  + resource "aws_sns_topic_policy" "alerts" {
+      + arn    = (known after apply)
+      + id     = (known after apply)
+      + owner  = (known after apply)
+      + policy = (known after apply)
+      + region = "eu-central-1"
+    }
+
+  # module.guardrails.aws_ssm_parameter.deploys_enabled will be created
+  + resource "aws_ssm_parameter" "deploys_enabled" {
+      + arn            = (known after apply)
+      + data_type      = (known after apply)
+      + description    = "When false, the deploy workflow refuses to promote to this environment"
+      + has_value_wo   = (known after apply)
+      + id             = (known after apply)
+      + insecure_value = (known after apply)
+      + key_id         = (known after apply)
+      + name           = "/zenith-main/deploys_enabled"
+      + region         = "eu-central-1"
+      + tags           = {
+          + "Component" = "guardrails"
+        }
+      + tags_all       = {
+          + "Component"   = "guardrails"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + tier           = "Standard"
+      + type           = "String"
+      + value          = (sensitive value)
+      + value_wo       = (write-only attribute)
+      + version        = (known after apply)
+    }
+
+  # module.guardrails.terraform_data.env_lock will be created
+  + resource "terraform_data" "env_lock" {
+      + id               = (known after apply)
+      + input            = "main"
+      + output           = (known after apply)
+      + triggers_replace = "main"
+    }
+
+  # module.merchant_assets.data.aws_iam_policy_document.bucket will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "bucket" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "s3:*",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + (known after apply),
+              + (known after apply),
+            ]
+          + sid       = "DenyUnencryptedTransport"
+
+          + condition {
+              + test     = "Bool"
+              + values   = [
+                  + "false",
+                ]
+              + variable = "aws:SecureTransport"
+            }
+
+          + principals {
+              + identifiers = [
+                  + "*",
+                ]
+              + type        = "*"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "s3:*",
+            ]
+          + effect    = "Deny"
+          + resources = [
+              + (known after apply),
+              + (known after apply),
+            ]
+          + sid       = "DenyOutdatedTlsVersions"
+
+          + condition {
+              + test     = "NumericLessThan"
+              + values   = [
+                  + "1.2",
+                ]
+              + variable = "s3:TlsVersion"
+            }
+
+          + principals {
+              + identifiers = [
+                  + "*",
+                ]
+              + type        = "*"
+            }
+        }
+    }
+
+  # module.merchant_assets.data.aws_iam_policy_document.irsa will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "irsa" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions = [
+              + "sts:AssumeRoleWithWebIdentity",
+            ]
+          + effect  = "Allow"
+          + sid     = "AllowClusterServiceAccountWebIdentity"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "sts.amazonaws.com",
+                ]
+              + variable = (known after apply)
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "system:serviceaccount:checkout:checkout",
+                ]
+              + variable = (known after apply)
+            }
+
+          + principals {
+              + identifiers = [
+                  + (known after apply),
+                ]
+              + type        = "Federated"
+            }
+        }
+    }
+
+  # module.merchant_assets.data.aws_iam_policy_document.read will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "read" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "s3:ListBucket",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "ListBucketContents"
+        }
+      + statement {
+          + actions   = [
+              + "s3:GetObject",
+              + "s3:GetObjectVersion",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "ReadObjects"
+        }
+    }
+
+  # module.merchant_assets.aws_iam_role.assets_reader will be created
+  + resource "aws_iam_role" "assets_reader" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = (known after apply)
+      + create_date           = (known after apply)
+      + description           = "Read-only access to zenith-main-assets-843079023036 for checkout/checkout"
+      + force_detach_policies = false
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = "zenith-main-assets-reader"
+      + name_prefix           = (known after apply)
+      + path                  = "/"
+      + permissions_boundary  = (known after apply)
+      + tags                  = {
+          + "Component" = "assets"
+          + "Name"      = "zenith-main-assets-843079023036"
+        }
+      + tags_all              = {
+          + "Component"   = "assets"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-assets-843079023036"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.merchant_assets.aws_iam_role_policy.assets_read will be created
+  + resource "aws_iam_role_policy" "assets_read" {
+      + id          = (known after apply)
+      + name        = "assets-read"
+      + name_prefix = (known after apply)
+      + policy      = (known after apply)
+      + role        = (known after apply)
+    }
+
+  # module.merchant_assets.aws_s3_bucket.assets will be created
+  + resource "aws_s3_bucket" "assets" {
+      + acceleration_status         = (known after apply)
+      + acl                         = (known after apply)
+      + arn                         = (known after apply)
+      + bucket                      = "zenith-main-assets-843079023036"
+      + bucket_domain_name          = (known after apply)
+      + bucket_namespace            = (known after apply)
+      + bucket_prefix               = (known after apply)
+      + bucket_region               = (known after apply)
+      + bucket_regional_domain_name = (known after apply)
+      + force_destroy               = false
+      + hosted_zone_id              = (known after apply)
+      + id                          = (known after apply)
+      + object_lock_enabled         = (known after apply)
+      + policy                      = (known after apply)
+      + region                      = "eu-central-1"
+      + request_payer               = (known after apply)
+      + tags                        = {
+          + "Component" = "assets"
+          + "Name"      = "zenith-main-assets-843079023036"
+        }
+      + tags_all                    = {
+          + "Component"   = "assets"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-assets-843079023036"
+          + "Project"     = "zenith"
+        }
+      + website_domain              = (known after apply)
+      + website_endpoint            = (known after apply)
+
+      + cors_rule (known after apply)
+
+      + grant (known after apply)
+
+      + lifecycle_rule (known after apply)
+
+      + logging (known after apply)
+
+      + object_lock_configuration (known after apply)
+
+      + replication_configuration (known after apply)
+
+      + server_side_encryption_configuration (known after apply)
+
+      + versioning (known after apply)
+
+      + website (known after apply)
+    }
+
+  # module.merchant_assets.aws_s3_bucket_lifecycle_configuration.assets will be created
+  + resource "aws_s3_bucket_lifecycle_configuration" "assets" {
+      + bucket                                 = (known after apply)
+      + expected_bucket_owner                  = (known after apply)
+      + id                                     = (known after apply)
+      + region                                 = "eu-central-1"
+      + transition_default_minimum_object_size = "all_storage_classes_128K"
+
+      + rule {
+          + id     = "expire-noncurrent-versions"
+          + status = "Enabled"
+            # (1 unchanged attribute hidden)
+
+          + filter {
+                # (1 unchanged attribute hidden)
+            }
+
+          + noncurrent_version_expiration {
+              + noncurrent_days = 90
+            }
+        }
+      + rule {
+          + id     = "abort-incomplete-multipart-uploads"
+          + status = "Enabled"
+            # (1 unchanged attribute hidden)
+
+          + abort_incomplete_multipart_upload {
+              + days_after_initiation = 7
+            }
+
+          + filter {
+                # (1 unchanged attribute hidden)
+            }
+        }
+    }
+
+  # module.merchant_assets.aws_s3_bucket_ownership_controls.assets will be created
+  + resource "aws_s3_bucket_ownership_controls" "assets" {
+      + bucket = (known after apply)
+      + id     = (known after apply)
+      + region = "eu-central-1"
+
+      + rule {
+          + object_ownership = "BucketOwnerEnforced"
+        }
+    }
+
+  # module.merchant_assets.aws_s3_bucket_policy.assets will be created
+  + resource "aws_s3_bucket_policy" "assets" {
+      + bucket = (known after apply)
+      + id     = (known after apply)
+      + policy = (known after apply)
+      + region = "eu-central-1"
+    }
+
+  # module.merchant_assets.aws_s3_bucket_public_access_block.assets will be created
+  + resource "aws_s3_bucket_public_access_block" "assets" {
+      + block_public_acls       = true
+      + block_public_policy     = true
+      + bucket                  = (known after apply)
+      + id                      = (known after apply)
+      + ignore_public_acls      = true
+      + region                  = "eu-central-1"
+      + restrict_public_buckets = true
+    }
+
+  # module.merchant_assets.aws_s3_bucket_server_side_encryption_configuration.assets will be created
+  + resource "aws_s3_bucket_server_side_encryption_configuration" "assets" {
+      + bucket = (known after apply)
+      + id     = (known after apply)
+      + region = "eu-central-1"
+
+      + rule {
+          + blocked_encryption_types = (known after apply)
+          + bucket_key_enabled       = false
+
+          + apply_server_side_encryption_by_default {
+              + kms_master_key_id = (known after apply)
+              + sse_algorithm     = "AES256"
+            }
+        }
+    }
+
+  # module.merchant_assets.aws_s3_bucket_versioning.assets will be created
+  + resource "aws_s3_bucket_versioning" "assets" {
+      + bucket = (known after apply)
+      + id     = (known after apply)
+      + region = "eu-central-1"
+
+      + versioning_configuration {
+          + mfa_delete = (known after apply)
+          + status     = "Enabled"
+        }
+    }
+
+  # module.network.aws_security_group.endpoints[0] will be created
+  + resource "aws_security_group" "endpoints" {
+      + arn                    = (known after apply)
+      + description            = "HTTPS from inside the VPC to interface endpoints"
+      + egress                 = (known after apply)
+      + id                     = (known after apply)
+      + ingress                = (known after apply)
+      + name                   = "zenith-main-vpce"
+      + name_prefix            = (known after apply)
+      + owner_id               = (known after apply)
+      + region                 = "eu-central-1"
+      + revoke_rules_on_delete = false
+      + tags                   = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-vpce"
+        }
+      + tags_all               = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-vpce"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                 = (known after apply)
+    }
+
+  # module.network.aws_vpc_endpoint.ecr["api"] will be created
+  + resource "aws_vpc_endpoint" "ecr" {
+      + arn                   = (known after apply)
+      + cidr_blocks           = (known after apply)
+      + dns_entry             = (known after apply)
+      + id                    = (known after apply)
+      + ip_address_type       = (known after apply)
+      + network_interface_ids = (known after apply)
+      + owner_id              = (known after apply)
+      + policy                = (known after apply)
+      + prefix_list_id        = (known after apply)
+      + private_dns_enabled   = true
+      + region                = "eu-central-1"
+      + requester_managed     = (known after apply)
+      + route_table_ids       = (known after apply)
+      + security_group_ids    = (known after apply)
+      + service_name          = "com.amazonaws.eu-central-1.ecr.api"
+      + service_region        = (known after apply)
+      + state                 = (known after apply)
+      + subnet_ids            = (known after apply)
+      + tags                  = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-ecr-api"
+        }
+      + tags_all              = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-ecr-api"
+          + "Project"     = "zenith"
+        }
+      + vpc_endpoint_type     = "Interface"
+      + vpc_id                = (known after apply)
+
+      + dns_options (known after apply)
+
+      + subnet_configuration (known after apply)
+    }
+
+  # module.network.aws_vpc_endpoint.ecr["dkr"] will be created
+  + resource "aws_vpc_endpoint" "ecr" {
+      + arn                   = (known after apply)
+      + cidr_blocks           = (known after apply)
+      + dns_entry             = (known after apply)
+      + id                    = (known after apply)
+      + ip_address_type       = (known after apply)
+      + network_interface_ids = (known after apply)
+      + owner_id              = (known after apply)
+      + policy                = (known after apply)
+      + prefix_list_id        = (known after apply)
+      + private_dns_enabled   = true
+      + region                = "eu-central-1"
+      + requester_managed     = (known after apply)
+      + route_table_ids       = (known after apply)
+      + security_group_ids    = (known after apply)
+      + service_name          = "com.amazonaws.eu-central-1.ecr.dkr"
+      + service_region        = (known after apply)
+      + state                 = (known after apply)
+      + subnet_ids            = (known after apply)
+      + tags                  = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-ecr-dkr"
+        }
+      + tags_all              = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-ecr-dkr"
+          + "Project"     = "zenith"
+        }
+      + vpc_endpoint_type     = "Interface"
+      + vpc_id                = (known after apply)
+
+      + dns_options (known after apply)
+
+      + subnet_configuration (known after apply)
+    }
+
+  # module.network.aws_vpc_endpoint.s3 will be created
+  + resource "aws_vpc_endpoint" "s3" {
+      + arn                   = (known after apply)
+      + cidr_blocks           = (known after apply)
+      + dns_entry             = (known after apply)
+      + id                    = (known after apply)
+      + ip_address_type       = (known after apply)
+      + network_interface_ids = (known after apply)
+      + owner_id              = (known after apply)
+      + policy                = (known after apply)
+      + prefix_list_id        = (known after apply)
+      + private_dns_enabled   = (known after apply)
+      + region                = "eu-central-1"
+      + requester_managed     = (known after apply)
+      + route_table_ids       = (known after apply)
+      + security_group_ids    = (known after apply)
+      + service_name          = "com.amazonaws.eu-central-1.s3"
+      + service_region        = (known after apply)
+      + state                 = (known after apply)
+      + subnet_ids            = (known after apply)
+      + tags                  = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-s3"
+        }
+      + tags_all              = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-s3"
+          + "Project"     = "zenith"
+        }
+      + vpc_endpoint_type     = "Gateway"
+      + vpc_id                = (known after apply)
+
+      + dns_options (known after apply)
+
+      + subnet_configuration (known after apply)
+    }
+
+  # module.network.aws_vpc_security_group_ingress_rule.endpoints_https[0] will be created
+  + resource "aws_vpc_security_group_ingress_rule" "endpoints_https" {
+      + arn                    = (known after apply)
+      + cidr_ipv4              = "10.20.0.0/16"
+      + description            = "HTTPS from the VPC"
+      + from_port              = 443
+      + id                     = (known after apply)
+      + ip_protocol            = "tcp"
+      + region                 = "eu-central-1"
+      + security_group_id      = (known after apply)
+      + security_group_rule_id = (known after apply)
+      + tags_all               = {
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + to_port                = 443
+    }
+
+  # module.registry.aws_ecr_lifecycle_policy.this will be created
+  + resource "aws_ecr_lifecycle_policy" "this" {
+      + id          = (known after apply)
+      + policy      = jsonencode(
+            {
+              + rules = [
+                  + {
+                      + action       = {
+                          + type = "expire"
+                        }
+                      + description  = "Release-tagged images: bounded, but never by the build rule"
+                      + rulePriority = 1
+                      + selection    = {
+                          + countNumber   = 500
+                          + countType     = "imageCountMoreThan"
+                          + tagPrefixList = [
+                              + "v",
+                            ]
+                          + tagStatus     = "tagged"
+                        }
+                    },
+                  + {
+                      + action       = {
+                          + type = "expire"
+                        }
+                      + description  = "Expire untagged images"
+                      + rulePriority = 2
+                      + selection    = {
+                          + countNumber = 7
+                          + countType   = "sinceImagePushed"
+                          + countUnit   = "days"
+                          + tagStatus   = "untagged"
+                        }
+                    },
+                  + {
+                      + action       = {
+                          + type = "expire"
+                        }
+                      + description  = "Keep the most recent build-tagged images, expire the rest"
+                      + rulePriority = 3
+                      + selection    = {
+                          + countNumber   = 100
+                          + countType     = "imageCountMoreThan"
+                          + tagPrefixList = [
+                              + "sha-",
+                            ]
+                          + tagStatus     = "tagged"
+                        }
+                    },
+                ]
+            }
+        )
+      + region      = "eu-central-1"
+      + registry_id = (known after apply)
+      + repository  = "zenith/checkout"
+    }
+
+  # module.registry.aws_ecr_registry_scanning_configuration.this[0] will be created
+  + resource "aws_ecr_registry_scanning_configuration" "this" {
+      + id          = (known after apply)
+      + region      = "eu-central-1"
+      + registry_id = (known after apply)
+      + scan_type   = "ENHANCED"
+
+      + rule {
+          + scan_frequency = "CONTINUOUS_SCAN"
+
+          + repository_filter {
+              + filter      = "*"
+              + filter_type = "WILDCARD"
+            }
+        }
+    }
+
+  # module.registry.aws_ecr_repository.this will be created
+  + resource "aws_ecr_repository" "this" {
+      + arn                  = (known after apply)
+      + force_delete         = false
+      + id                   = (known after apply)
+      + image_tag_mutability = "IMMUTABLE"
+      + name                 = "zenith/checkout"
+      + region               = "eu-central-1"
+      + registry_id          = (known after apply)
+      + repository_url       = (known after apply)
+      + tags                 = {
+          + "Component" = "registry"
+        }
+      + tags_all             = {
+          + "Component"   = "registry"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+
+      + encryption_configuration {
+          + encryption_type = "AES256"
+          + kms_key         = (known after apply)
+        }
+
+      + image_scanning_configuration {
+          + scan_on_push = true
+        }
+    }
+
+  # module.secrets.data.aws_iam_policy_document.operator will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "operator" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "secretsmanager:DescribeSecret",
+              + "secretsmanager:GetSecretValue",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+              + (known after apply),
+            ]
+          + sid       = "ReadPlatformSecrets"
+        }
+      + statement {
+          + actions   = [
+              + "kms:Decrypt",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "DecryptWithSecretsKey"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "secretsmanager.eu-central-1.amazonaws.com",
+                ]
+              + variable = "kms:ViaService"
+            }
+        }
+    }
+
+  # module.secrets.data.aws_iam_policy_document.operator_trust will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "operator_trust" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions = [
+              + "sts:AssumeRoleWithWebIdentity",
+            ]
+          + effect  = "Allow"
+          + sid     = "AllowSecretsOperatorServiceAccount"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "sts.amazonaws.com",
+                ]
+              + variable = (known after apply)
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "system:serviceaccount:external-secrets:external-secrets",
+                ]
+              + variable = (known after apply)
+            }
+
+          + principals {
+              + identifiers = [
+                  + (known after apply),
+                ]
+              + type        = "Federated"
+            }
+        }
+    }
+
+  # module.secrets.aws_iam_role.operator will be created
+  + resource "aws_iam_role" "operator" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = (known after apply)
+      + create_date           = (known after apply)
+      + description           = "External Secrets Operator: read platform secrets"
+      + force_detach_policies = false
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = "zenith-main-secrets-operator"
+      + name_prefix           = (known after apply)
+      + path                  = "/"
+      + permissions_boundary  = (known after apply)
+      + tags                  = {
+          + "Component" = "secrets"
+        }
+      + tags_all              = {
+          + "Component"   = "secrets"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.secrets.aws_iam_role_policy.operator will be created
+  + resource "aws_iam_role_policy" "operator" {
+      + id          = (known after apply)
+      + name        = "read-platform-secrets"
+      + name_prefix = (known after apply)
+      + policy      = (known after apply)
+      + role        = (known after apply)
+    }
+
+  # module.secrets.aws_kms_alias.secrets will be created
+  + resource "aws_kms_alias" "secrets" {
+      + arn            = (known after apply)
+      + id             = (known after apply)
+      + name           = "alias/zenith-main-secrets"
+      + name_prefix    = (known after apply)
+      + region         = "eu-central-1"
+      + target_key_arn = (known after apply)
+      + target_key_id  = (known after apply)
+    }
+
+  # module.secrets.aws_kms_key.secrets will be created
+  + resource "aws_kms_key" "secrets" {
+      + arn                                = (known after apply)
+      + bypass_policy_lockout_safety_check = false
+      + customer_master_key_spec           = "SYMMETRIC_DEFAULT"
+      + deletion_window_in_days            = 30
+      + description                        = "zenith-main platform secrets"
+      + enable_key_rotation                = true
+      + id                                 = (known after apply)
+      + is_enabled                         = true
+      + key_id                             = (known after apply)
+      + key_usage                          = "ENCRYPT_DECRYPT"
+      + multi_region                       = (known after apply)
+      + policy                             = (known after apply)
+      + region                             = "eu-central-1"
+      + rotation_period_in_days            = 365
+      + tags                               = {
+          + "Component" = "secrets"
+        }
+      + tags_all                           = {
+          + "Component"   = "secrets"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.secrets.aws_secretsmanager_secret.this["checkout"] will be created
+  + resource "aws_secretsmanager_secret" "this" {
+      + arn                            = (known after apply)
+      + description                    = "Managed container; value written out of band, never by Terraform"
+      + force_overwrite_replica_secret = false
+      + id                             = (known after apply)
+      + kms_key_id                     = (known after apply)
+      + name                           = "zenith-main/checkout"
+      + name_prefix                    = (known after apply)
+      + policy                         = (known after apply)
+      + recovery_window_in_days        = 30
+      + region                         = "eu-central-1"
+      + tags                           = {
+          + "Component" = "secrets"
+        }
+      + tags_all                       = {
+          + "Component"   = "secrets"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.secrets.aws_secretsmanager_secret.this["cloudflare"] will be created
+  + resource "aws_secretsmanager_secret" "this" {
+      + arn                            = (known after apply)
+      + description                    = "Managed container; value written out of band, never by Terraform"
+      + force_overwrite_replica_secret = false
+      + id                             = (known after apply)
+      + kms_key_id                     = (known after apply)
+      + name                           = "zenith-main/cloudflare"
+      + name_prefix                    = (known after apply)
+      + policy                         = (known after apply)
+      + recovery_window_in_days        = 30
+      + region                         = "eu-central-1"
+      + tags                           = {
+          + "Component" = "secrets"
+        }
+      + tags_all                       = {
+          + "Component"   = "secrets"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.cluster.module.eks.data.aws_caller_identity.current[0] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_caller_identity" "current" {
+      + account_id = (known after apply)
+      + arn        = (known after apply)
+      + id         = (known after apply)
+      + user_id    = (known after apply)
+    }
+
+  # module.cluster.module.eks.data.aws_eks_addon_version.this["coredns"] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_eks_addon_version" "this" {
+      + addon_name         = "coredns"
+      + id                 = (known after apply)
+      + kubernetes_version = "1.35"
+      + most_recent        = true
+      + region             = (known after apply)
+      + version            = (known after apply)
+    }
+
+  # module.cluster.module.eks.data.aws_eks_addon_version.this["kube-proxy"] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_eks_addon_version" "this" {
+      + addon_name         = "kube-proxy"
+      + id                 = (known after apply)
+      + kubernetes_version = "1.35"
+      + most_recent        = true
+      + region             = (known after apply)
+      + version            = (known after apply)
+    }
+
+  # module.cluster.module.eks.data.aws_eks_addon_version.this["vpc-cni"] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_eks_addon_version" "this" {
+      + addon_name         = "vpc-cni"
+      + id                 = (known after apply)
+      + kubernetes_version = "1.35"
+      + most_recent        = true
+      + region             = (known after apply)
+      + version            = (known after apply)
+    }
+
+  # module.cluster.module.eks.data.aws_iam_policy_document.assume_role_policy[0] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_iam_policy_document" "assume_role_policy" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions = [
+              + "sts:AssumeRole",
+              + "sts:TagSession",
+            ]
+          + sid     = "EKSClusterAssumeRole"
+
+          + principals {
+              + identifiers = [
+                  + "eks.amazonaws.com",
+                ]
+              + type        = "Service"
+            }
+        }
+    }
+
+  # module.cluster.module.eks.data.aws_iam_policy_document.custom[0] will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "custom" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "ec2:CreateFleet",
+              + "ec2:CreateLaunchTemplate",
+              + "ec2:RunInstances",
+            ]
+          + resources = [
+              + "*",
+            ]
+          + sid       = "Compute"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "${aws:PrincipalTag/eks:eks-cluster-name}",
+                ]
+              + variable = "aws:RequestTag/eks:eks-cluster-name"
+            }
+          + condition {
+              + test     = "StringLike"
+              + values   = [
+                  + "*",
+                ]
+              + variable = "aws:RequestTag/eks:kubernetes-node-class-name"
+            }
+          + condition {
+              + test     = "StringLike"
+              + values   = [
+                  + "*",
+                ]
+              + variable = "aws:RequestTag/eks:kubernetes-node-pool-name"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "ec2:CreateSnapshot",
+              + "ec2:CreateVolume",
+            ]
+          + resources = [
+              + (known after apply),
+              + (known after apply),
+            ]
+          + sid       = "Storage"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "${aws:PrincipalTag/eks:eks-cluster-name}",
+                ]
+              + variable = "aws:RequestTag/eks:eks-cluster-name"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "ec2:CreateNetworkInterface",
+            ]
+          + resources = [
+              + "*",
+            ]
+          + sid       = "Networking"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "${aws:PrincipalTag/eks:eks-cluster-name}",
+                ]
+              + variable = "aws:RequestTag/eks:eks-cluster-name"
+            }
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "*",
+                ]
+              + variable = "aws:RequestTag/eks:kubernetes-cni-node-name"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "ec2:CreateSecurityGroup",
+              + "elasticloadbalancing:CreateListener",
+              + "elasticloadbalancing:CreateLoadBalancer",
+              + "elasticloadbalancing:CreateRule",
+              + "elasticloadbalancing:CreateTargetGroup",
+            ]
+          + resources = [
+              + "*",
+            ]
+          + sid       = "LoadBalancer"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "${aws:PrincipalTag/eks:eks-cluster-name}",
+                ]
+              + variable = "aws:RequestTag/eks:eks-cluster-name"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "shield:CreateProtection",
+            ]
+          + resources = [
+              + "*",
+            ]
+          + sid       = "ShieldProtection"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "${aws:PrincipalTag/eks:eks-cluster-name}",
+                ]
+              + variable = "aws:RequestTag/eks:eks-cluster-name"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "shield:TagResource",
+            ]
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "ShieldTagResource"
+
+          + condition {
+              + test     = "StringEquals"
+              + values   = [
+                  + "${aws:PrincipalTag/eks:eks-cluster-name}",
+                ]
+              + variable = "aws:RequestTag/eks:eks-cluster-name"
+            }
+        }
+    }
+
+  # module.cluster.module.eks.data.aws_iam_policy_document.node_assume_role_policy[0] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_iam_policy_document" "node_assume_role_policy" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions = [
+              + "sts:AssumeRole",
+              + "sts:TagSession",
+            ]
+          + sid     = "EKSAutoNodeAssumeRole"
+
+          + principals {
+              + identifiers = [
+                  + "ec2.amazonaws.com",
+                ]
+              + type        = "Service"
+            }
+        }
+    }
+
+  # module.cluster.module.eks.data.aws_iam_session_context.current[0] will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_session_context" "current" {
+      + arn          = (known after apply)
+      + id           = (known after apply)
+      + issuer_arn   = (known after apply)
+      + issuer_id    = (known after apply)
+      + issuer_name  = (known after apply)
+      + session_name = (known after apply)
+    }
+
+  # module.cluster.module.eks.data.aws_partition.current[0] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_partition" "current" {
+      + dns_suffix         = (known after apply)
+      + id                 = (known after apply)
+      + partition          = (known after apply)
+      + reverse_dns_prefix = (known after apply)
+    }
+
+  # module.cluster.module.eks.data.tls_certificate.this[0] will be read during apply
+  # (config refers to values not yet known)
+ <= data "tls_certificate" "this" {
+      + certificates = (known after apply)
+      + id           = (known after apply)
+      + url          = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_cloudwatch_log_group.this[0] will be created
+  + resource "aws_cloudwatch_log_group" "this" {
+      + arn                         = (known after apply)
+      + deletion_protection_enabled = (known after apply)
+      + id                          = (known after apply)
+      + log_group_class             = (known after apply)
+      + name                        = "/aws/eks/zenith-main/cluster"
+      + name_prefix                 = (known after apply)
+      + region                      = "eu-central-1"
+      + retention_in_days           = 90
+      + skip_destroy                = false
+      + tags                        = {
+          + "Component" = "cluster"
+          + "Name"      = "/aws/eks/zenith-main/cluster"
+        }
+      + tags_all                    = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "/aws/eks/zenith-main/cluster"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.cluster.module.eks.aws_ec2_tag.cluster_primary_security_group["Component"] will be created
+  + resource "aws_ec2_tag" "cluster_primary_security_group" {
+      + id          = (known after apply)
+      + key         = "Component"
+      + region      = "eu-central-1"
+      + resource_id = (known after apply)
+      + value       = "cluster"
+    }
+
+  # module.cluster.module.eks.aws_eks_access_entry.this["admin-0"] will be created
+  + resource "aws_eks_access_entry" "this" {
+      + access_entry_arn  = (known after apply)
+      + cluster_name      = (known after apply)
+      + created_at        = (known after apply)
+      + id                = (known after apply)
+      + kubernetes_groups = (known after apply)
+      + modified_at       = (known after apply)
+      + principal_arn     = (known after apply)
+      + region            = "eu-central-1"
+      + tags              = {
+          + "Component" = "cluster"
+        }
+      + tags_all          = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + type              = "STANDARD"
+      + user_name         = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_eks_access_entry.this["admin-1"] will be created
+  + resource "aws_eks_access_entry" "this" {
+      + access_entry_arn  = (known after apply)
+      + cluster_name      = (known after apply)
+      + created_at        = (known after apply)
+      + id                = (known after apply)
+      + kubernetes_groups = (known after apply)
+      + modified_at       = (known after apply)
+      + principal_arn     = "arn:aws:iam::843079023036:role/zenith-break-glass"
+      + region            = "eu-central-1"
+      + tags              = {
+          + "Component" = "cluster"
+        }
+      + tags_all          = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + type              = "STANDARD"
+      + user_name         = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_eks_access_policy_association.this["admin-0_admin"] will be created
+  + resource "aws_eks_access_policy_association" "this" {
+      + associated_at = (known after apply)
+      + cluster_name  = (known after apply)
+      + id            = (known after apply)
+      + modified_at   = (known after apply)
+      + policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+      + principal_arn = (known after apply)
+      + region        = "eu-central-1"
+
+      + access_scope {
+          + type = "cluster"
+        }
+    }
+
+  # module.cluster.module.eks.aws_eks_access_policy_association.this["admin-1_admin"] will be created
+  + resource "aws_eks_access_policy_association" "this" {
+      + associated_at = (known after apply)
+      + cluster_name  = (known after apply)
+      + id            = (known after apply)
+      + modified_at   = (known after apply)
+      + policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+      + principal_arn = "arn:aws:iam::843079023036:role/zenith-break-glass"
+      + region        = "eu-central-1"
+
+      + access_scope {
+          + type = "cluster"
+        }
+    }
+
+  # module.cluster.module.eks.aws_eks_addon.before_compute["vpc-cni"] will be created
+  + resource "aws_eks_addon" "before_compute" {
+      + addon_name                  = "vpc-cni"
+      + addon_version               = (known after apply)
+      + arn                         = (known after apply)
+      + cluster_name                = (known after apply)
+      + configuration_values        = (known after apply)
+      + created_at                  = (known after apply)
+      + id                          = (known after apply)
+      + modified_at                 = (known after apply)
+      + preserve                    = true
+      + region                      = "eu-central-1"
+      + resolve_conflicts_on_create = "NONE"
+      + resolve_conflicts_on_update = "OVERWRITE"
+      + tags                        = {
+          + "Component" = "cluster"
+        }
+      + tags_all                    = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+
+      + namespace_config (known after apply)
+
+      + timeouts {}
+    }
+
+  # module.cluster.module.eks.aws_eks_cluster.this[0] will be created
+  + resource "aws_eks_cluster" "this" {
+      + arn                           = (known after apply)
+      + bootstrap_self_managed_addons = false
+      + certificate_authority         = (known after apply)
+      + cluster_id                    = (known after apply)
+      + created_at                    = (known after apply)
+      + deletion_protection           = true
+      + enabled_cluster_log_types     = [
+          + "api",
+          + "audit",
+          + "authenticator",
+        ]
+      + endpoint                      = (known after apply)
+      + id                            = (known after apply)
+      + identity                      = (known after apply)
+      + name                          = "zenith-main"
+      + platform_version              = (known after apply)
+      + region                        = "eu-central-1"
+      + role_arn                      = (known after apply)
+      + status                        = (known after apply)
+      + tags                          = {
+          + "Component" = "cluster"
+        }
+      + tags_all                      = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + version                       = "1.35"
+
+      + access_config {
+          + authentication_mode                         = "API"
+          + bootstrap_cluster_creator_admin_permissions = false
+        }
+
+      + compute_config {
+          + enabled       = true
+          + node_pools    = [
+              + "general-purpose",
+              + "system",
+            ]
+          + node_role_arn = (known after apply)
+        }
+
+      + control_plane_scaling_config (known after apply)
+
+      + encryption_config {
+          + resources = [
+              + "secrets",
+            ]
+
+          + provider {
+              + key_arn = (known after apply)
+            }
+        }
+
+      + kube_api_server_config (known after apply)
+
+      + kube_controller_manager_config (known after apply)
+
+      + kube_scheduler_config (known after apply)
+
+      + kubernetes_network_config {
+          + ip_family         = "ipv4"
+          + service_ipv4_cidr = (known after apply)
+          + service_ipv6_cidr = (known after apply)
+
+          + elastic_load_balancing {
+              + enabled = true
+            }
+        }
+
+      + storage_config {
+          + block_storage {
+              + enabled = true
+            }
+        }
+
+      + upgrade_policy (known after apply)
+
+      + vpc_config {
+          + cluster_security_group_id = (known after apply)
+          + control_plane_egress_mode = (known after apply)
+          + endpoint_private_access   = true
+          + endpoint_public_access    = false
+          + public_access_cidrs       = (known after apply)
+          + security_group_ids        = (known after apply)
+          + subnet_ids                = (known after apply)
+          + vpc_id                    = (known after apply)
+        }
+    }
+
+  # module.cluster.module.eks.aws_iam_openid_connect_provider.oidc_provider[0] will be created
+  + resource "aws_iam_openid_connect_provider" "oidc_provider" {
+      + arn             = (known after apply)
+      + client_id_list  = [
+          + "sts.amazonaws.com",
+        ]
+      + id              = (known after apply)
+      + tags            = {
+          + "Component" = "cluster"
+          + "Name"      = "zenith-main-eks-irsa"
+        }
+      + tags_all        = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-eks-irsa"
+          + "Project"     = "zenith"
+        }
+      + thumbprint_list = (known after apply)
+      + url             = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_policy.cluster_encryption[0] will be created
+  + resource "aws_iam_policy" "cluster_encryption" {
+      + arn              = (known after apply)
+      + attachment_count = (known after apply)
+      + description      = "Cluster encryption policy to allow cluster role to utilize CMK provided"
+      + id               = (known after apply)
+      + name             = (known after apply)
+      + name_prefix      = "zenith-main-cluster-ClusterEncryption"
+      + path             = "/"
+      + policy           = (known after apply)
+      + policy_id        = (known after apply)
+      + tags             = {
+          + "Component" = "cluster"
+        }
+      + tags_all         = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.cluster.module.eks.aws_iam_policy.custom[0] will be created
+  + resource "aws_iam_policy" "custom" {
+      + arn              = (known after apply)
+      + attachment_count = (known after apply)
+      + id               = (known after apply)
+      + name             = (known after apply)
+      + name_prefix      = "zenith-main-cluster-"
+      + path             = "/"
+      + policy           = (known after apply)
+      + policy_id        = (known after apply)
+      + tags             = {
+          + "Component" = "cluster"
+        }
+      + tags_all         = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.cluster.module.eks.aws_iam_role.eks_auto[0] will be created
+  + resource "aws_iam_role" "eks_auto" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = (known after apply)
+      + create_date           = (known after apply)
+      + force_detach_policies = true
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = (known after apply)
+      + name_prefix           = "zenith-main-eks-auto-"
+      + path                  = "/"
+      + permissions_boundary  = (known after apply)
+      + tags                  = {
+          + "Component" = "cluster"
+        }
+      + tags_all              = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role.this[0] will be created
+  + resource "aws_iam_role" "this" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = (known after apply)
+      + create_date           = (known after apply)
+      + force_detach_policies = true
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = (known after apply)
+      + name_prefix           = "zenith-main-cluster-"
+      + path                  = "/"
+      + permissions_boundary  = (known after apply)
+      + tags                  = {
+          + "Component" = "cluster"
+        }
+      + tags_all              = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.cluster_encryption[0] will be created
+  + resource "aws_iam_role_policy_attachment" "cluster_encryption" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.custom[0] will be created
+  + resource "aws_iam_role_policy_attachment" "custom" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.eks_auto["AmazonEC2ContainerRegistryPullOnly"] will be created
+  + resource "aws_iam_role_policy_attachment" "eks_auto" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.eks_auto["AmazonEKSWorkerNodeMinimalPolicy"] will be created
+  + resource "aws_iam_role_policy_attachment" "eks_auto" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSBlockStoragePolicy"] will be created
+  + resource "aws_iam_role_policy_attachment" "this" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSClusterPolicy"] will be created
+  + resource "aws_iam_role_policy_attachment" "this" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSComputePolicy"] will be created
+  + resource "aws_iam_role_policy_attachment" "this" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSLoadBalancingPolicy"] will be created
+  + resource "aws_iam_role_policy_attachment" "this" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSNetworkingPolicy"] will be created
+  + resource "aws_iam_role_policy_attachment" "this" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_security_group.cluster[0] will be created
+  + resource "aws_security_group" "cluster" {
+      + arn                    = (known after apply)
+      + description            = "EKS cluster security group"
+      + egress                 = (known after apply)
+      + id                     = (known after apply)
+      + ingress                = (known after apply)
+      + name                   = (known after apply)
+      + name_prefix            = "zenith-main-cluster-"
+      + owner_id               = (known after apply)
+      + region                 = "eu-central-1"
+      + revoke_rules_on_delete = false
+      + tags                   = {
+          + "Component" = "cluster"
+          + "Name"      = "zenith-main-cluster"
+        }
+      + tags_all               = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-cluster"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                 = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_security_group.node[0] will be created
+  + resource "aws_security_group" "node" {
+      + arn                    = (known after apply)
+      + description            = "EKS node shared security group"
+      + egress                 = (known after apply)
+      + id                     = (known after apply)
+      + ingress                = (known after apply)
+      + name                   = (known after apply)
+      + name_prefix            = "zenith-main-node-"
+      + owner_id               = (known after apply)
+      + region                 = "eu-central-1"
+      + revoke_rules_on_delete = false
+      + tags                   = {
+          + "Component"                         = "cluster"
+          + "Name"                              = "zenith-main-node"
+          + "kubernetes.io/cluster/zenith-main" = "owned"
+        }
+      + tags_all               = {
+          + "Component"                         = "cluster"
+          + "Environment"                       = "main"
+          + "ManagedBy"                         = "terraform"
+          + "Name"                              = "zenith-main-node"
+          + "Project"                           = "zenith"
+          + "kubernetes.io/cluster/zenith-main" = "owned"
+        }
+      + vpc_id                 = (known after apply)
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.cluster["ingress_nodes_443"] will be created
+  + resource "aws_security_group_rule" "cluster" {
+      + description              = "Node groups to cluster API"
+      + from_port                = 443
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 443
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["egress_all"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + cidr_blocks              = [
+          + "0.0.0.0/0",
+        ]
+      + description              = "Allow all egress"
+      + from_port                = 0
+      + id                       = (known after apply)
+      + protocol                 = "-1"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 0
+      + type                     = "egress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_10251_webhook"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Cluster API to node 10251/tcp webhook"
+      + from_port                = 10251
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 10251
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_443"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Cluster API to node groups"
+      + from_port                = 443
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 443
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_4443_webhook"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Cluster API to node 4443/tcp webhook"
+      + from_port                = 4443
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 4443
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_6443_webhook"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Cluster API to node 6443/tcp webhook"
+      + from_port                = 6443
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 6443
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_8443_webhook"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Cluster API to node 8443/tcp webhook"
+      + from_port                = 8443
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 8443
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_9443_webhook"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Cluster API to node 9443/tcp webhook"
+      + from_port                = 9443
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 9443
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_kubelet"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Cluster API to node kubelets"
+      + from_port                = 10250
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = false
+      + source_security_group_id = (known after apply)
+      + to_port                  = 10250
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_nodes_ephemeral"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Node to node ingress on ephemeral ports"
+      + from_port                = 1025
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = true
+      + source_security_group_id = (known after apply)
+      + to_port                  = 65535
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_self_coredns_tcp"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Node to node CoreDNS"
+      + from_port                = 53
+      + id                       = (known after apply)
+      + protocol                 = "tcp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = true
+      + source_security_group_id = (known after apply)
+      + to_port                  = 53
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.aws_security_group_rule.node["ingress_self_coredns_udp"] will be created
+  + resource "aws_security_group_rule" "node" {
+      + description              = "Node to node CoreDNS UDP"
+      + from_port                = 53
+      + id                       = (known after apply)
+      + protocol                 = "udp"
+      + region                   = "eu-central-1"
+      + security_group_id        = (known after apply)
+      + security_group_rule_id   = (known after apply)
+      + self                     = true
+      + source_security_group_id = (known after apply)
+      + to_port                  = 53
+      + type                     = "ingress"
+    }
+
+  # module.cluster.module.eks.time_sleep.this[0] will be created
+  + resource "time_sleep" "this" {
+      + create_duration = "30s"
+      + id              = (known after apply)
+      + triggers        = {
+          + "certificate_authority_data" = (known after apply)
+          + "endpoint"                   = (known after apply)
+          + "kubernetes_version"         = "1.35"
+          + "name"                       = (known after apply)
+          + "service_cidr"               = (known after apply)
+        }
+    }
+
+  # module.network.module.vpc.data.aws_iam_policy_document.vpc_flow_log_cloudwatch[0] will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "vpc_flow_log_cloudwatch" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "logs:CreateLogStream",
+              + "logs:PutLogEvents",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "AWSVPCFlowLogsPushToCloudWatch"
+        }
+      + statement {
+          + actions   = [
+              + "logs:DescribeLogGroups",
+              + "logs:DescribeLogStreams",
+            ]
+          + effect    = "Allow"
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "AWSVPCFlowLogsDescribeCloudWatchLogGroups"
+        }
+    }
+
+  # module.network.module.vpc.aws_cloudwatch_log_group.flow_log[0] will be created
+  + resource "aws_cloudwatch_log_group" "flow_log" {
+      + arn                         = (known after apply)
+      + deletion_protection_enabled = (known after apply)
+      + id                          = (known after apply)
+      + log_group_class             = (known after apply)
+      + name                        = (known after apply)
+      + name_prefix                 = (known after apply)
+      + region                      = "eu-central-1"
+      + retention_in_days           = 30
+      + skip_destroy                = false
+      + tags                        = {
+          + "Component" = "network"
+        }
+      + tags_all                    = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.network.module.vpc.aws_default_network_acl.this[0] will be created
+  + resource "aws_default_network_acl" "this" {
+      + arn                    = (known after apply)
+      + default_network_acl_id = (known after apply)
+      + id                     = (known after apply)
+      + owner_id               = (known after apply)
+      + region                 = "eu-central-1"
+      + tags                   = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-default"
+        }
+      + tags_all               = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-default"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                 = (known after apply)
+
+      + egress {
+          + action          = "allow"
+          + from_port       = 0
+          + ipv6_cidr_block = "::/0"
+          + protocol        = "-1"
+          + rule_no         = 101
+          + to_port         = 0
+            # (1 unchanged attribute hidden)
+        }
+      + egress {
+          + action          = "allow"
+          + cidr_block      = "0.0.0.0/0"
+          + from_port       = 0
+          + protocol        = "-1"
+          + rule_no         = 100
+          + to_port         = 0
+            # (1 unchanged attribute hidden)
+        }
+
+      + ingress {
+          + action          = "allow"
+          + from_port       = 0
+          + ipv6_cidr_block = "::/0"
+          + protocol        = "-1"
+          + rule_no         = 101
+          + to_port         = 0
+            # (1 unchanged attribute hidden)
+        }
+      + ingress {
+          + action          = "allow"
+          + cidr_block      = "0.0.0.0/0"
+          + from_port       = 0
+          + protocol        = "-1"
+          + rule_no         = 100
+          + to_port         = 0
+            # (1 unchanged attribute hidden)
+        }
+    }
+
+  # module.network.module.vpc.aws_default_route_table.default[0] will be created
+  + resource "aws_default_route_table" "default" {
+      + arn                    = (known after apply)
+      + default_route_table_id = (known after apply)
+      + id                     = (known after apply)
+      + owner_id               = (known after apply)
+      + region                 = "eu-central-1"
+      + route                  = (known after apply)
+      + tags                   = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-default"
+        }
+      + tags_all               = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-default"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                 = (known after apply)
+
+      + timeouts {
+          + create = "5m"
+          + update = "5m"
+        }
+    }
+
+  # module.network.module.vpc.aws_default_security_group.this[0] will be created
+  + resource "aws_default_security_group" "this" {
+      + arn                    = (known after apply)
+      + description            = (known after apply)
+      + egress                 = (known after apply)
+      + id                     = (known after apply)
+      + ingress                = (known after apply)
+      + name                   = (known after apply)
+      + name_prefix            = (known after apply)
+      + owner_id               = (known after apply)
+      + region                 = "eu-central-1"
+      + revoke_rules_on_delete = false
+      + tags                   = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-default"
+        }
+      + tags_all               = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-default"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                 = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_eip.nat[0] will be created
+  + resource "aws_eip" "nat" {
+      + allocation_id        = (known after apply)
+      + arn                  = (known after apply)
+      + association_id       = (known after apply)
+      + carrier_ip           = (known after apply)
+      + customer_owned_ip    = (known after apply)
+      + domain               = "vpc"
+      + id                   = (known after apply)
+      + instance             = (known after apply)
+      + ipam_pool_id         = (known after apply)
+      + network_border_group = (known after apply)
+      + network_interface    = (known after apply)
+      + private_dns          = (known after apply)
+      + private_ip           = (known after apply)
+      + ptr_record           = (known after apply)
+      + public_dns           = (known after apply)
+      + public_ip            = (known after apply)
+      + public_ipv4_pool     = (known after apply)
+      + region               = "eu-central-1"
+      + tags                 = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-eu-central-1a"
+        }
+      + tags_all             = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-eu-central-1a"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.network.module.vpc.aws_eip.nat[1] will be created
+  + resource "aws_eip" "nat" {
+      + allocation_id        = (known after apply)
+      + arn                  = (known after apply)
+      + association_id       = (known after apply)
+      + carrier_ip           = (known after apply)
+      + customer_owned_ip    = (known after apply)
+      + domain               = "vpc"
+      + id                   = (known after apply)
+      + instance             = (known after apply)
+      + ipam_pool_id         = (known after apply)
+      + network_border_group = (known after apply)
+      + network_interface    = (known after apply)
+      + private_dns          = (known after apply)
+      + private_ip           = (known after apply)
+      + ptr_record           = (known after apply)
+      + public_dns           = (known after apply)
+      + public_ip            = (known after apply)
+      + public_ipv4_pool     = (known after apply)
+      + region               = "eu-central-1"
+      + tags                 = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-eu-central-1b"
+        }
+      + tags_all             = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-eu-central-1b"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.network.module.vpc.aws_eip.nat[2] will be created
+  + resource "aws_eip" "nat" {
+      + allocation_id        = (known after apply)
+      + arn                  = (known after apply)
+      + association_id       = (known after apply)
+      + carrier_ip           = (known after apply)
+      + customer_owned_ip    = (known after apply)
+      + domain               = "vpc"
+      + id                   = (known after apply)
+      + instance             = (known after apply)
+      + ipam_pool_id         = (known after apply)
+      + network_border_group = (known after apply)
+      + network_interface    = (known after apply)
+      + private_dns          = (known after apply)
+      + private_ip           = (known after apply)
+      + ptr_record           = (known after apply)
+      + public_dns           = (known after apply)
+      + public_ip            = (known after apply)
+      + public_ipv4_pool     = (known after apply)
+      + region               = "eu-central-1"
+      + tags                 = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-eu-central-1c"
+        }
+      + tags_all             = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-eu-central-1c"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.network.module.vpc.aws_flow_log.this[0] will be created
+  + resource "aws_flow_log" "this" {
+      + arn                      = (known after apply)
+      + iam_role_arn             = (known after apply)
+      + id                       = (known after apply)
+      + log_destination          = (known after apply)
+      + log_destination_type     = "cloud-watch-logs"
+      + log_format               = (known after apply)
+      + max_aggregation_interval = 60
+      + region                   = "eu-central-1"
+      + tags                     = {
+          + "Component" = "network"
+        }
+      + tags_all                 = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + traffic_type             = "ALL"
+      + vpc_id                   = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_iam_policy.vpc_flow_log_cloudwatch[0] will be created
+  + resource "aws_iam_policy" "vpc_flow_log_cloudwatch" {
+      + arn              = (known after apply)
+      + attachment_count = (known after apply)
+      + id               = (known after apply)
+      + name             = (known after apply)
+      + name_prefix      = "vpc-flow-log-to-cloudwatch-"
+      + path             = "/"
+      + policy           = (known after apply)
+      + policy_id        = (known after apply)
+      + tags             = {
+          + "Component" = "network"
+        }
+      + tags_all         = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.network.module.vpc.aws_iam_role.vpc_flow_log_cloudwatch[0] will be created
+  + resource "aws_iam_role" "vpc_flow_log_cloudwatch" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = jsonencode(
+            {
+              + Statement = [
+                  + {
+                      + Action    = "sts:AssumeRole"
+                      + Effect    = "Allow"
+                      + Principal = {
+                          + Service = "vpc-flow-logs.amazonaws.com"
+                        }
+                      + Sid       = "AWSVPCFlowLogsAssumeRole"
+                    },
+                ]
+              + Version   = "2012-10-17"
+            }
+        )
+      + create_date           = (known after apply)
+      + force_detach_policies = false
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = (known after apply)
+      + name_prefix           = "vpc-flow-log-role-"
+      + path                  = "/"
+      + tags                  = {
+          + "Component" = "network"
+        }
+      + tags_all              = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.network.module.vpc.aws_iam_role_policy_attachment.vpc_flow_log_cloudwatch[0] will be created
+  + resource "aws_iam_role_policy_attachment" "vpc_flow_log_cloudwatch" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_internet_gateway.this[0] will be created
+  + resource "aws_internet_gateway" "this" {
+      + arn      = (known after apply)
+      + id       = (known after apply)
+      + owner_id = (known after apply)
+      + region   = "eu-central-1"
+      + tags     = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main"
+        }
+      + tags_all = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main"
+          + "Project"     = "zenith"
+        }
+      + vpc_id   = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_nat_gateway.this[0] will be created
+  + resource "aws_nat_gateway" "this" {
+      + allocation_id                      = (known after apply)
+      + association_id                     = (known after apply)
+      + auto_provision_zones               = (known after apply)
+      + auto_scaling_ips                   = (known after apply)
+      + availability_mode                  = (known after apply)
+      + connectivity_type                  = "public"
+      + id                                 = (known after apply)
+      + network_interface_id               = (known after apply)
+      + private_ip                         = (known after apply)
+      + public_ip                          = (known after apply)
+      + region                             = "eu-central-1"
+      + regional_nat_gateway_address       = (known after apply)
+      + regional_nat_gateway_auto_mode     = (known after apply)
+      + route_table_id                     = (known after apply)
+      + secondary_allocation_ids           = (known after apply)
+      + secondary_private_ip_address_count = (known after apply)
+      + secondary_private_ip_addresses     = (known after apply)
+      + subnet_id                          = (known after apply)
+      + tags                               = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-eu-central-1a"
+        }
+      + tags_all                           = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-eu-central-1a"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                             = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_nat_gateway.this[1] will be created
+  + resource "aws_nat_gateway" "this" {
+      + allocation_id                      = (known after apply)
+      + association_id                     = (known after apply)
+      + auto_provision_zones               = (known after apply)
+      + auto_scaling_ips                   = (known after apply)
+      + availability_mode                  = (known after apply)
+      + connectivity_type                  = "public"
+      + id                                 = (known after apply)
+      + network_interface_id               = (known after apply)
+      + private_ip                         = (known after apply)
+      + public_ip                          = (known after apply)
+      + region                             = "eu-central-1"
+      + regional_nat_gateway_address       = (known after apply)
+      + regional_nat_gateway_auto_mode     = (known after apply)
+      + route_table_id                     = (known after apply)
+      + secondary_allocation_ids           = (known after apply)
+      + secondary_private_ip_address_count = (known after apply)
+      + secondary_private_ip_addresses     = (known after apply)
+      + subnet_id                          = (known after apply)
+      + tags                               = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-eu-central-1b"
+        }
+      + tags_all                           = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-eu-central-1b"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                             = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_nat_gateway.this[2] will be created
+  + resource "aws_nat_gateway" "this" {
+      + allocation_id                      = (known after apply)
+      + association_id                     = (known after apply)
+      + auto_provision_zones               = (known after apply)
+      + auto_scaling_ips                   = (known after apply)
+      + availability_mode                  = (known after apply)
+      + connectivity_type                  = "public"
+      + id                                 = (known after apply)
+      + network_interface_id               = (known after apply)
+      + private_ip                         = (known after apply)
+      + public_ip                          = (known after apply)
+      + region                             = "eu-central-1"
+      + regional_nat_gateway_address       = (known after apply)
+      + regional_nat_gateway_auto_mode     = (known after apply)
+      + route_table_id                     = (known after apply)
+      + secondary_allocation_ids           = (known after apply)
+      + secondary_private_ip_address_count = (known after apply)
+      + secondary_private_ip_addresses     = (known after apply)
+      + subnet_id                          = (known after apply)
+      + tags                               = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-eu-central-1c"
+        }
+      + tags_all                           = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-eu-central-1c"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                             = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route.private_nat_gateway[0] will be created
+  + resource "aws_route" "private_nat_gateway" {
+      + destination_cidr_block = "0.0.0.0/0"
+      + id                     = (known after apply)
+      + igw_firewall           = (known after apply)
+      + instance_id            = (known after apply)
+      + instance_owner_id      = (known after apply)
+      + nat_gateway_id         = (known after apply)
+      + network_interface_id   = (known after apply)
+      + origin                 = (known after apply)
+      + region                 = "eu-central-1"
+      + route_table_id         = (known after apply)
+      + state                  = (known after apply)
+
+      + timeouts {
+          + create = "5m"
+        }
+    }
+
+  # module.network.module.vpc.aws_route.private_nat_gateway[1] will be created
+  + resource "aws_route" "private_nat_gateway" {
+      + destination_cidr_block = "0.0.0.0/0"
+      + id                     = (known after apply)
+      + igw_firewall           = (known after apply)
+      + instance_id            = (known after apply)
+      + instance_owner_id      = (known after apply)
+      + nat_gateway_id         = (known after apply)
+      + network_interface_id   = (known after apply)
+      + origin                 = (known after apply)
+      + region                 = "eu-central-1"
+      + route_table_id         = (known after apply)
+      + state                  = (known after apply)
+
+      + timeouts {
+          + create = "5m"
+        }
+    }
+
+  # module.network.module.vpc.aws_route.private_nat_gateway[2] will be created
+  + resource "aws_route" "private_nat_gateway" {
+      + destination_cidr_block = "0.0.0.0/0"
+      + id                     = (known after apply)
+      + igw_firewall           = (known after apply)
+      + instance_id            = (known after apply)
+      + instance_owner_id      = (known after apply)
+      + nat_gateway_id         = (known after apply)
+      + network_interface_id   = (known after apply)
+      + origin                 = (known after apply)
+      + region                 = "eu-central-1"
+      + route_table_id         = (known after apply)
+      + state                  = (known after apply)
+
+      + timeouts {
+          + create = "5m"
+        }
+    }
+
+  # module.network.module.vpc.aws_route.public_internet_gateway[0] will be created
+  + resource "aws_route" "public_internet_gateway" {
+      + destination_cidr_block = "0.0.0.0/0"
+      + gateway_id             = (known after apply)
+      + id                     = (known after apply)
+      + igw_firewall           = (known after apply)
+      + instance_id            = (known after apply)
+      + instance_owner_id      = (known after apply)
+      + network_interface_id   = (known after apply)
+      + origin                 = (known after apply)
+      + region                 = "eu-central-1"
+      + route_table_id         = (known after apply)
+      + state                  = (known after apply)
+
+      + timeouts {
+          + create = "5m"
+        }
+    }
+
+  # module.network.module.vpc.aws_route_table.intra[0] will be created
+  + resource "aws_route_table" "intra" {
+      + arn              = (known after apply)
+      + id               = (known after apply)
+      + owner_id         = (known after apply)
+      + propagating_vgws = (known after apply)
+      + region           = "eu-central-1"
+      + route            = (known after apply)
+      + tags             = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-intra"
+        }
+      + tags_all         = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-intra"
+          + "Project"     = "zenith"
+        }
+      + vpc_id           = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table.private[0] will be created
+  + resource "aws_route_table" "private" {
+      + arn              = (known after apply)
+      + id               = (known after apply)
+      + owner_id         = (known after apply)
+      + propagating_vgws = (known after apply)
+      + region           = "eu-central-1"
+      + route            = (known after apply)
+      + tags             = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-private-eu-central-1a"
+        }
+      + tags_all         = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-private-eu-central-1a"
+          + "Project"     = "zenith"
+        }
+      + vpc_id           = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table.private[1] will be created
+  + resource "aws_route_table" "private" {
+      + arn              = (known after apply)
+      + id               = (known after apply)
+      + owner_id         = (known after apply)
+      + propagating_vgws = (known after apply)
+      + region           = "eu-central-1"
+      + route            = (known after apply)
+      + tags             = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-private-eu-central-1b"
+        }
+      + tags_all         = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-private-eu-central-1b"
+          + "Project"     = "zenith"
+        }
+      + vpc_id           = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table.private[2] will be created
+  + resource "aws_route_table" "private" {
+      + arn              = (known after apply)
+      + id               = (known after apply)
+      + owner_id         = (known after apply)
+      + propagating_vgws = (known after apply)
+      + region           = "eu-central-1"
+      + route            = (known after apply)
+      + tags             = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-private-eu-central-1c"
+        }
+      + tags_all         = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-private-eu-central-1c"
+          + "Project"     = "zenith"
+        }
+      + vpc_id           = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table.public[0] will be created
+  + resource "aws_route_table" "public" {
+      + arn              = (known after apply)
+      + id               = (known after apply)
+      + owner_id         = (known after apply)
+      + propagating_vgws = (known after apply)
+      + region           = "eu-central-1"
+      + route            = (known after apply)
+      + tags             = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-public"
+        }
+      + tags_all         = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-public"
+          + "Project"     = "zenith"
+        }
+      + vpc_id           = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.intra[0] will be created
+  + resource "aws_route_table_association" "intra" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.intra[1] will be created
+  + resource "aws_route_table_association" "intra" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.intra[2] will be created
+  + resource "aws_route_table_association" "intra" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.private[0] will be created
+  + resource "aws_route_table_association" "private" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.private[1] will be created
+  + resource "aws_route_table_association" "private" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.private[2] will be created
+  + resource "aws_route_table_association" "private" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.public[0] will be created
+  + resource "aws_route_table_association" "public" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.public[1] will be created
+  + resource "aws_route_table_association" "public" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_route_table_association.public[2] will be created
+  + resource "aws_route_table_association" "public" {
+      + id             = (known after apply)
+      + region         = "eu-central-1"
+      + route_table_id = (known after apply)
+      + subnet_id      = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.intra[0] will be created
+  + resource "aws_subnet" "intra" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1a"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.224.0/24"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"      = "network"
+          + "Name"           = "zenith-main-intra-eu-central-1a"
+          + "zenith.ai/tier" = "isolated"
+        }
+      + tags_all                                       = {
+          + "Component"      = "network"
+          + "Environment"    = "main"
+          + "ManagedBy"      = "terraform"
+          + "Name"           = "zenith-main-intra-eu-central-1a"
+          + "Project"        = "zenith"
+          + "zenith.ai/tier" = "isolated"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.intra[1] will be created
+  + resource "aws_subnet" "intra" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1b"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.225.0/24"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"      = "network"
+          + "Name"           = "zenith-main-intra-eu-central-1b"
+          + "zenith.ai/tier" = "isolated"
+        }
+      + tags_all                                       = {
+          + "Component"      = "network"
+          + "Environment"    = "main"
+          + "ManagedBy"      = "terraform"
+          + "Name"           = "zenith-main-intra-eu-central-1b"
+          + "Project"        = "zenith"
+          + "zenith.ai/tier" = "isolated"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.intra[2] will be created
+  + resource "aws_subnet" "intra" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1c"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.226.0/24"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"      = "network"
+          + "Name"           = "zenith-main-intra-eu-central-1c"
+          + "zenith.ai/tier" = "isolated"
+        }
+      + tags_all                                       = {
+          + "Component"      = "network"
+          + "Environment"    = "main"
+          + "ManagedBy"      = "terraform"
+          + "Name"           = "zenith-main-intra-eu-central-1c"
+          + "Project"        = "zenith"
+          + "zenith.ai/tier" = "isolated"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.private[0] will be created
+  + resource "aws_subnet" "private" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1a"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.0.0/20"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"                       = "network"
+          + "Name"                            = "zenith-main-private-eu-central-1a"
+          + "karpenter.sh/discovery"          = "zenith-main"
+          + "kubernetes.io/role/internal-elb" = "1"
+        }
+      + tags_all                                       = {
+          + "Component"                       = "network"
+          + "Environment"                     = "main"
+          + "ManagedBy"                       = "terraform"
+          + "Name"                            = "zenith-main-private-eu-central-1a"
+          + "Project"                         = "zenith"
+          + "karpenter.sh/discovery"          = "zenith-main"
+          + "kubernetes.io/role/internal-elb" = "1"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.private[1] will be created
+  + resource "aws_subnet" "private" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1b"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.16.0/20"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"                       = "network"
+          + "Name"                            = "zenith-main-private-eu-central-1b"
+          + "karpenter.sh/discovery"          = "zenith-main"
+          + "kubernetes.io/role/internal-elb" = "1"
+        }
+      + tags_all                                       = {
+          + "Component"                       = "network"
+          + "Environment"                     = "main"
+          + "ManagedBy"                       = "terraform"
+          + "Name"                            = "zenith-main-private-eu-central-1b"
+          + "Project"                         = "zenith"
+          + "karpenter.sh/discovery"          = "zenith-main"
+          + "kubernetes.io/role/internal-elb" = "1"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.private[2] will be created
+  + resource "aws_subnet" "private" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1c"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.32.0/20"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"                       = "network"
+          + "Name"                            = "zenith-main-private-eu-central-1c"
+          + "karpenter.sh/discovery"          = "zenith-main"
+          + "kubernetes.io/role/internal-elb" = "1"
+        }
+      + tags_all                                       = {
+          + "Component"                       = "network"
+          + "Environment"                     = "main"
+          + "ManagedBy"                       = "terraform"
+          + "Name"                            = "zenith-main-private-eu-central-1c"
+          + "Project"                         = "zenith"
+          + "karpenter.sh/discovery"          = "zenith-main"
+          + "kubernetes.io/role/internal-elb" = "1"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.public[0] will be created
+  + resource "aws_subnet" "public" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1a"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.240.0/24"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"              = "network"
+          + "Name"                   = "zenith-main-public-eu-central-1a"
+          + "kubernetes.io/role/elb" = "1"
+        }
+      + tags_all                                       = {
+          + "Component"              = "network"
+          + "Environment"            = "main"
+          + "ManagedBy"              = "terraform"
+          + "Name"                   = "zenith-main-public-eu-central-1a"
+          + "Project"                = "zenith"
+          + "kubernetes.io/role/elb" = "1"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.public[1] will be created
+  + resource "aws_subnet" "public" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1b"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.241.0/24"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"              = "network"
+          + "Name"                   = "zenith-main-public-eu-central-1b"
+          + "kubernetes.io/role/elb" = "1"
+        }
+      + tags_all                                       = {
+          + "Component"              = "network"
+          + "Environment"            = "main"
+          + "ManagedBy"              = "terraform"
+          + "Name"                   = "zenith-main-public-eu-central-1b"
+          + "Project"                = "zenith"
+          + "kubernetes.io/role/elb" = "1"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_subnet.public[2] will be created
+  + resource "aws_subnet" "public" {
+      + arn                                            = (known after apply)
+      + assign_ipv6_address_on_creation                = false
+      + availability_zone                              = "eu-central-1c"
+      + availability_zone_id                           = (known after apply)
+      + cidr_block                                     = "10.20.242.0/24"
+      + enable_dns64                                   = false
+      + enable_resource_name_dns_a_record_on_launch    = false
+      + enable_resource_name_dns_aaaa_record_on_launch = false
+      + id                                             = (known after apply)
+      + ipv6_cidr_block                                = (known after apply)
+      + ipv6_cidr_block_association_id                 = (known after apply)
+      + ipv6_native                                    = false
+      + map_public_ip_on_launch                        = false
+      + network_firewall_connectivity_type             = (known after apply)
+      + owner_id                                       = (known after apply)
+      + private_dns_hostname_type_on_launch            = (known after apply)
+      + region                                         = "eu-central-1"
+      + tags                                           = {
+          + "Component"              = "network"
+          + "Name"                   = "zenith-main-public-eu-central-1c"
+          + "kubernetes.io/role/elb" = "1"
+        }
+      + tags_all                                       = {
+          + "Component"              = "network"
+          + "Environment"            = "main"
+          + "ManagedBy"              = "terraform"
+          + "Name"                   = "zenith-main-public-eu-central-1c"
+          + "Project"                = "zenith"
+          + "kubernetes.io/role/elb" = "1"
+        }
+      + vpc_id                                         = (known after apply)
+    }
+
+  # module.network.module.vpc.aws_vpc.this[0] will be created
+  + resource "aws_vpc" "this" {
+      + arn                                  = (known after apply)
+      + cidr_block                           = "10.20.0.0/16"
+      + default_network_acl_id               = (known after apply)
+      + default_route_table_id               = (known after apply)
+      + default_security_group_id            = (known after apply)
+      + dhcp_options_id                      = (known after apply)
+      + enable_dns_hostnames                 = true
+      + enable_dns_support                   = true
+      + enable_network_address_usage_metrics = (known after apply)
+      + id                                   = (known after apply)
+      + instance_tenancy                     = "default"
+      + ipv6_association_id                  = (known after apply)
+      + ipv6_cidr_block                      = (known after apply)
+      + ipv6_cidr_block_network_border_group = (known after apply)
+      + main_route_table_id                  = (known after apply)
+      + network_firewall_association         = (known after apply)
+      + owner_id                             = (known after apply)
+      + region                               = "eu-central-1"
+      + tags                                 = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main"
+        }
+      + tags_all                             = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.cluster.module.eks.module.eks_managed_node_group["platform"].data.aws_iam_policy_document.assume_role_policy[0] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_iam_policy_document" "assume_role_policy" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions = [
+              + "sts:AssumeRole",
+            ]
+          + sid     = "EKSNodeAssumeRole"
+
+          + principals {
+              + identifiers = [
+                  + "ec2.amazonaws.com",
+                ]
+              + type        = "Service"
+            }
+        }
+    }
+
+  # module.cluster.module.eks.module.eks_managed_node_group["platform"].data.aws_ssm_parameter.ami[0] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_ssm_parameter" "ami" {
+      + arn            = (known after apply)
+      + id             = (known after apply)
+      + insecure_value = (known after apply)
+      + name           = "/aws/service/bottlerocket/aws-k8s-1.35/x86_64/latest/image_version"
+      + region         = (known after apply)
+      + type           = (known after apply)
+      + value          = (sensitive value)
+      + version        = (known after apply)
+    }
+
+  # module.cluster.module.eks.module.eks_managed_node_group["platform"].aws_iam_role.this[0] will be created
+  + resource "aws_iam_role" "this" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = (known after apply)
+      + create_date           = (known after apply)
+      + description           = "EKS managed node group IAM role"
+      + force_detach_policies = true
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = (known after apply)
+      + name_prefix           = "platform-eks-node-group-"
+      + path                  = "/"
+      + permissions_boundary  = (known after apply)
+      + tags                  = {
+          + "Component" = "cluster"
+        }
+      + tags_all              = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.cluster.module.eks.module.eks_managed_node_group["platform"].aws_iam_role_policy_attachment.additional["ssm"] will be created
+  + resource "aws_iam_role_policy_attachment" "additional" {
+      + id         = (known after apply)
+      + policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      + role       = (known after apply)
+    }
+
+  # module.cluster.module.eks.module.kms.data.aws_caller_identity.current[0] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_caller_identity" "current" {
+      + account_id = (known after apply)
+      + arn        = (known after apply)
+      + id         = (known after apply)
+      + user_id    = (known after apply)
+    }
+
+  # module.cluster.module.eks.module.kms.data.aws_iam_policy_document.this[0] will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "this" {
+      + id                        = (known after apply)
+      + json                      = (known after apply)
+      + minified_json             = (known after apply)
+      + override_policy_documents = []
+      + source_policy_documents   = []
+
+      + statement {
+          + actions   = [
+              + "kms:*",
+            ]
+          + resources = [
+              + "*",
+            ]
+          + sid       = "Default"
+
+          + principals {
+              + identifiers = [
+                  + (known after apply),
+                ]
+              + type        = "AWS"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "kms:CancelKeyDeletion",
+              + "kms:Create*",
+              + "kms:Delete*",
+              + "kms:Describe*",
+              + "kms:Disable*",
+              + "kms:Enable*",
+              + "kms:Get*",
+              + "kms:ImportKeyMaterial",
+              + "kms:List*",
+              + "kms:Put*",
+              + "kms:ReplicateKey",
+              + "kms:Revoke*",
+              + "kms:ScheduleKeyDeletion",
+              + "kms:TagResource",
+              + "kms:UntagResource",
+              + "kms:Update*",
+            ]
+          + resources = [
+              + "*",
+            ]
+          + sid       = "KeyAdministration"
+
+          + principals {
+              + identifiers = [
+                  + (known after apply),
+                ]
+              + type        = "AWS"
+            }
+        }
+      + statement {
+          + actions   = [
+              + "kms:Decrypt",
+              + "kms:DescribeKey",
+              + "kms:Encrypt",
+              + "kms:GenerateDataKey*",
+              + "kms:ReEncrypt*",
+            ]
+          + resources = [
+              + "*",
+            ]
+          + sid       = "KeyUsage"
+
+          + principals {
+              + identifiers = [
+                  + (known after apply),
+                ]
+              + type        = "AWS"
+            }
+        }
+    }
+
+  # module.cluster.module.eks.module.kms.data.aws_partition.current[0] will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "aws_partition" "current" {
+      + dns_suffix         = (known after apply)
+      + id                 = (known after apply)
+      + partition          = (known after apply)
+      + reverse_dns_prefix = (known after apply)
+    }
+
+  # module.cluster.module.eks.module.kms.aws_kms_alias.this["cluster"] will be created
+  + resource "aws_kms_alias" "this" {
+      + arn            = (known after apply)
+      + id             = (known after apply)
+      + name           = "alias/eks/zenith-main"
+      + name_prefix    = (known after apply)
+      + region         = "eu-central-1"
+      + target_key_arn = (known after apply)
+      + target_key_id  = (known after apply)
+    }
+
+  # module.cluster.module.eks.module.kms.aws_kms_key.this[0] will be created
+  + resource "aws_kms_key" "this" {
+      + arn                                = (known after apply)
+      + bypass_policy_lockout_safety_check = false
+      + customer_master_key_spec           = "SYMMETRIC_DEFAULT"
+      + deletion_window_in_days            = 30
+      + description                        = "zenith-main cluster encryption key"
+      + enable_key_rotation                = true
+      + id                                 = (known after apply)
+      + is_enabled                         = true
+      + key_id                             = (known after apply)
+      + key_usage                          = "ENCRYPT_DECRYPT"
+      + multi_region                       = false
+      + policy                             = (known after apply)
+      + region                             = "eu-central-1"
+      + rotation_period_in_days            = (known after apply)
+      + tags                               = {
+          + "Component" = "cluster"
+        }
+      + tags_all                           = {
+          + "Component"   = "cluster"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.cluster.module.eks.module.eks_managed_node_group["platform"].module.user_data.null_resource.validate_cluster_service_cidr will be created
+  + resource "null_resource" "validate_cluster_service_cidr" {
+      + id = (known after apply)
+    }
+
+Plan: 156 to add, 0 to change, 0 to destroy.
+
+Warning: Resource Destruction Considerations
+
+  with module.edge.cloudflare_zone_setting.authenticated_origin_pulls[0],
+  on modules/edge/main.tf line 98, in resource "cloudflare_zone_setting" "authenticated_origin_pulls":
+  98: resource "cloudflare_zone_setting" "authenticated_origin_pulls" {
+
+This resource cannot be destroyed from Terraform. If you create this
+resource, it will be present in the API until manually deleted.
+
+(and 5 more similar warnings elsewhere)
+
+Warning: failed to make http request for the dry run
+
+  with module.edge.cloudflare_ruleset.waf[0],
+  on modules/edge/main.tf line 235, in resource "cloudflare_ruleset" "waf":
+ 235: resource "cloudflare_ruleset" "waf" {
+
+Missing X-Auth-Key, X-Auth-Email or Authorization headers
+
+(and 3 more similar warnings elsewhere)
+
+Error: Invalid count argument
+
+  on modules/assets/main.tf line 121, in resource "aws_s3_bucket_logging" "assets":
+ 121:   count = var.access_log_bucket == null ? 0 : 1
+
+The "count" value depends on resource attributes that cannot be determined
+until apply, so Terraform cannot predict how many instances will be created.
+To work around this, use the -target argument to first apply only the
+resources that the count depends on.
+
+Error: reading KMS Alias (alias/zenith-cloudtrail): empty result
+
+  with module.detection.data.aws_kms_alias.evidence,
+  on modules/detection/main.tf line 45, in data "aws_kms_alias" "evidence":
+  45: data "aws_kms_alias" "evidence" {
+
+
+Error: Invalid count argument
+
+  on .terraform/modules/cluster.eks/modules/eks-managed-node-group/main.tf line 2, in data "aws_partition" "current":
+   2:   count = var.create && var.partition == "" ? 1 : 0
+
+The "count" value depends on resource attributes that cannot be determined
+until apply, so Terraform cannot predict how many instances will be created.
+To work around this, use the -target argument to first apply only the
+resources that the count depends on.
+
+Error: Invalid count argument
+
+  on .terraform/modules/cluster.eks/modules/eks-managed-node-group/main.tf line 5, in data "aws_caller_identity" "current":
+   5:   count = var.create && var.account_id == "" ? 1 : 0
+
+The "count" value depends on resource attributes that cannot be determined
+until apply, so Terraform cannot predict how many instances will be created.
+To work around this, use the -target argument to first apply only the
+resources that the count depends on.

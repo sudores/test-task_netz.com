@@ -83,7 +83,56 @@ The run also confirmed, as a side effect, that environment identity resolves
 from credentials as designed: `data.aws_caller_identity.current` returned the
 staging account and every `[local.env]` lookup resolved against `stag`.
 
-## There is no `main.plan.txt`, and why
+## `main.render.plan.txt` — production's shape, not a production plan
+
+**Read the name.** This is production's *configuration* rendered against the
+staging account, produced by temporarily mapping that account to `main` in
+`local.accounts`. It is not a plan of production and **must never be applied**:
+every ARN in it names account `843079023036`, so applying it would build
+production-sized infrastructure in the staging account.
+
+The override was reverted immediately and is not in the repository. State was
+written nowhere — `plan` writes none, and `init` used a throwaway key
+(`platform/main-render.tfstate`) so staging's own state object was never opened.
+
+```
+Plan: 156 to add, 0 to change, 0 to destroy.
+```
+
+against staging's 138, with the same four structural errors — the two-phase
+`count` problem and the missing CloudTrail key are properties of the stack, not
+of the environment.
+
+### What it is actually good for
+
+The register claims staging mirrors production by construction, because both
+come from one code path and the only differences are the ones `tf/main.tf`
+declares. That is a claim about code, and this is the first time it has been
+*measured*. Diffing the two plans' resource addresses:
+
+**Only in production — ten addresses, every one a declared switch:**
+
+| Resource | Switch |
+| --- | --- |
+| `module.edge.cloudflare_ruleset.waf` | `waf_enabled = local.env == "main"` |
+| `aws_vpc_endpoint.ecr`, `aws_security_group.endpoints`, `aws_vpc_security_group_ingress_rule.endpoints_https` | `private_registry_endpoints = local.env == "main"` |
+| `aws_flow_log.this`, `aws_cloudwatch_log_group.flow_log`, and the flow-log IAM role, policy, attachment and policy document | `flow_logs = local.env == "main"` |
+
+**Only in staging: nothing.** Staging is a strict subset of production. There is
+no resource that exists in one environment because somebody edited one copy of a
+duplicated root module and not the other, which is the failure mode
+[`tf/envs/README.md`](../../tf/envs/README.md) gives as the reason there is one
+root rather than two.
+
+The remaining count difference — 10 addresses but 18 resources — is the
+per-environment sizing, also declared: three NAT gateways and three EIPs against
+staging's one (`single_nat_gateway = local.env != "main"`), and two ECR
+endpoints against none.
+
+So the parity argument survives contact with a real graph. That is worth more
+than the 156 itself.
+
+## There is no true `main.plan.txt`, and why
 
 The same plan was attempted for production and cannot run. Recorded here rather
 than left as an absence, because the absence looks like an omission and is not:
