@@ -579,7 +579,7 @@ signer.
 That verifier is **Ratify at admission**
 ([`gitops/platform/ratify/verifier.yaml`](gitops/platform/ratify/verifier.yaml)), with
 `certificateIdentity` set to
-`https://github.com/zenith-ai/checkout-platform/.github/workflows/deploy.yml@refs/heads/main` and
+`https://github.com/sudores/test-task_netz.com/.github/workflows/deploy.yml@refs/heads/main` and
 `certificateOIDCIssuer` pinned. Both are matched **literally**, not as regular expressions — the
 field pair is `certificateIdentity` / `certificateIdentityRegExp`, mirroring cosign's
 `--certificate-identity` / `--certificate-identity-regexp`. So the unescaped dots are dots and the

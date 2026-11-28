@@ -15,7 +15,7 @@ variable "repository" {
     this repository's workflows and by nothing else.
   EOT
   type        = string
-  default     = "zenith-ai/checkout-platform" # PLACEHOLDER
+  default     = "sudores/test-task_netz.com"
 
   validation {
     condition     = can(regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", var.repository))

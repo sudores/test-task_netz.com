@@ -4,7 +4,7 @@
 # the certificate *is* the verification. What this says, in words:
 #
 #   this image was signed by a GitHub Actions workflow named deploy.yml, in the
-#   zenith-ai/checkout-platform repository, with a token issued by GitHub's own
+#   sudores/test-task_netz.com repository, with a token issued by GitHub's own
 #   OIDC provider
 #
 # That is a far more useful statement than "signed by a key somebody had",
@@ -56,7 +56,7 @@ spec:
           # deploy.yml called by ci.yml is deploy.yml at the caller's ref. On
           # main that is refs/heads/main, which is also the only ref ci.yml
           # deploys from.
-          certificateIdentity: https://github.com/zenith-ai/checkout-platform/.github/workflows/deploy.yml@refs/heads/main
+          certificateIdentity: https://github.com/sudores/test-task_netz.com/.github/workflows/deploy.yml@refs/heads/main
           # Also exact. Without pinning the issuer, a certificate from any
           # Fulcio-trusted OIDC provider carrying this subject would verify.
           certificateOIDCIssuer: https://token.actions.githubusercontent.com

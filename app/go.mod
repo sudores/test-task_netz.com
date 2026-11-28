@@ -1,4 +1,4 @@
-module github.com/zenith-ai/checkout-platform/app
+module github.com/sudores/test-task_netz.com/app
 
 // Pinned to a patch version, and deliberately the same version the builder
 // image provides, so CI's `go test` and the image build use one toolchain. CI

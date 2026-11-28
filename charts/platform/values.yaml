@@ -12,7 +12,7 @@ global:
   # not in this file.
   environment: main
 
-  repoURL: https://github.com/zenith-ai/checkout-platform.git
+  repoURL: https://github.com/sudores/test-task_netz.com.git
   targetRevision: main
   destinationServer: https://kubernetes.default.svc
 
@@ -160,7 +160,7 @@ projects:
 
     # This repository only. The root never installs an upstream chart.
     sourceRepos:
-      - https://github.com/zenith-ai/checkout-platform.git
+      - https://github.com/sudores/test-task_netz.com.git
 
     # argocd for the projects and applications; checkout for the workload's
     # service account, which is the one object in this chart that is not an
@@ -226,7 +226,7 @@ projects:
     # fails to sync, so adding an add-on means adding its chart repository here
     # deliberately -- which is the point.
     sourceRepos:
-      - https://github.com/zenith-ai/checkout-platform.git
+      - https://github.com/sudores/test-task_netz.com.git
       - https://open-policy-agent.github.io/gatekeeper/charts
       - ghcr.io/ratify-project/ratify-chart
       - https://charts.external-secrets.io
@@ -413,7 +413,7 @@ projects:
     # This repository only. A workload has no business installing a chart from
     # the internet, so the add-ons' chart repositories are not listed here.
     sourceRepos:
-      - https://github.com/zenith-ai/checkout-platform.git
+      - https://github.com/sudores/test-task_netz.com.git
 
     destinationNamespaces:
       - checkout

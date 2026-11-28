@@ -75,7 +75,7 @@ variable "env" {
 variable "repository" {
   description = "Repository ArgoCD reconciles from, as org/repo. The URL is built from it here, because this module is the only consumer of it."
   type        = string
-  default     = "zenith-ai/checkout-platform" # PLACEHOLDER
+  default     = "sudores/test-task_netz.com"
 
   validation {
     condition     = can(regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", var.repository))
