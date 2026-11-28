@@ -47,7 +47,12 @@ environment="${1:-}"
 reason="${2:-}"
 digest="${3:-}"
 
-[ -n "${environment}" ] && [ -n "${reason}" ] || usage
+# Not `A && B || usage`: shellcheck's SC2015 is right that it is not
+# if-then-else, and here it genuinely differs -- if `usage` ever returned
+# non-zero rather than exiting, the chain's value would be the surprise.
+if [ -z "${environment}" ] || [ -z "${reason}" ]; then
+  usage
+fi
 
 case "${environment}" in
   staging|prod) ;;

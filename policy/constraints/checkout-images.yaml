@@ -55,3 +55,4 @@ spec:
       # ends: without the leading ^, `evil.example/123456789012.dkr.ecr...`
       # would match.
       - "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/zenith/[a-z0-9-]+@sha256:[0-9a-f]{64}$"
+      # TODO: I guess we pin it to only ecr on permitted accounts

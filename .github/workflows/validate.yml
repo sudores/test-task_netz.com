@@ -382,6 +382,22 @@ jobs:
       #
       # It blocks, like every other scanner in this file. A scan whose findings
       # do not block is a report, and nobody reads reports.
+      # Terraform only, and the restriction is the finding rather than a
+      # convenience. `scan-type: config` scans every configuration language it
+      # recognises, and after `terraform init` the tree under tf/.terraform
+      # contains the *example* Kubernetes manifests that terraform-aws-eks ships
+      # -- so this step failed on `KSV-0014` and `KSV-0118` against a Deployment
+      # named `inflate` in the `default` namespace. That manifest is upstream's
+      # documentation. It is not deployed by anything here and it is not ours to
+      # fix, and the obvious ways to silence it are both wrong: a `.trivyignore`
+      # entry for those ids would stop them being checked against *our*
+      # workloads, which is where they matter, and skipping `.terraform` is the
+      # exact defect `exclude-downloaded-modules: false` exists to undo.
+      #
+      # Narrowing the scanner keeps full Terraform coverage, downloaded modules
+      # included, and stops this step having an opinion about somebody else's
+      # example YAML. Our manifests are judged where they should be: the
+      # rendered-output pass below, plus scripts/check-manifests.py.
       - name: scan the terraform, downloaded modules included
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -390,6 +406,7 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
           trivy-config: .trivy.yaml
+          misconfig-scanners: terraform
 
       # Duplicate YAML keys are silently last-one-wins, so a discarded
       # scheduling or admission-control block looks exactly like a correct file.

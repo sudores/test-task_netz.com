@@ -43,17 +43,45 @@
 # them, and that is worth a comment at the time rather than a confused
 # afternoon.
 #
-# ## Why there are no IGNORE lines
+# ## The two that are suppressed, and why each is not a defect here
 #
-# This is a small JSON API with no browser surface, and the response headers a
-# baseline scan normally complains about are set in app/main.go precisely so
-# that nothing has to be ignored here. `/metrics` is on its own listener and is
-# outside the scanned target, so its alerts are not suppressed -- they are out
-# of scope, which is a different and better thing.
+# The first real run raised 69 passes and exactly two distinct alerts, both
+# WARN. Neither is a finding about this service, and one of them is *caused by*
+# a control we set on purpose -- which is the clearest case there is for an
+# entry in this file rather than a change to the code.
 #
-# If an alert ever does have to be suppressed, it goes below with the rule id,
-# the action, and a reason -- in this file, in a diff, where CODEOWNERS sees it.
+# Note what is NOT being done to make this job green: the job's flags are
+# untouched, `-I` is still absent, and validate.yml still reads the JSON report
+# and fails on a non-empty alert list. Only these two ids are suppressed, by id,
+# in a diff. A third alert still fails the pull request.
+#
+# `10049` **Non-Storable Content.** Raised because responses carry
+# `Cache-Control: no-store`, which app/main.go sets deliberately on every route:
+# a checkout response is per-request by definition and a cached one is a wrong
+# one. ZAP is reporting the header as a finding. Suppressing the alert is
+# correct; removing the header to satisfy the scanner would be the actual
+# vulnerability. If this ever stops firing, that is worth investigating -- it
+# would mean the header stopped being set.
+#
+# `90005` **Sec-Fetch-Dest Header is Missing.** A *request* header that browsers
+# attach so a server can reject cross-site fetches. ZAP is noting that its own
+# requests did not carry one, which says nothing about this service. There is no
+# browser surface here -- the only clients are merchant backends and the deploy
+# health gate -- and a server cannot set a request header on a caller's behalf.
+# If a browser client is ever added, this should be revisited together with a
+# real CORS policy.
+#
+# Also seen in that run and deliberately not suppressed: the spider's
+# `status code returned : 404 expected 200` against `/`. That is correct -- the
+# service registers no `/` route, and adding one to satisfy a crawler would be
+# inventing surface area for a scanner. It is not an alert and it did not fail
+# the job.
+#
+# If a further alert has to be suppressed, it goes below with the rule id, the
+# action, and a reason -- in this file, in a diff, where CODEOWNERS sees it.
 # Loosening the job's flags instead would hide every other alert with it.
 #
 # Format (tab-separated):
 #   <rule id>	<WARN|IGNORE|FAIL>	<url regex or *>	# reason
+10049	IGNORE	*	# Non-Storable Content: caused by Cache-Control no-store, which app/main.go sets on every route on purpose
+90005	IGNORE	*	# Sec-Fetch-Dest: a browser request header; no browser clients, and a server cannot set it for a caller
