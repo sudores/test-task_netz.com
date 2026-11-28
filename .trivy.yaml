@@ -109,7 +109,42 @@ scan:
     # unrelated and hide the same finding.
     - "**/.terraform/providers"
     - "**/.terraform/plugins"
+
+    # Upstream's own examples, and only those. After `terraform init` the
+    # downloaded tree carries the module's documentation as well as its code --
+    # terraform-aws-eks ships
+    # examples/karpenter/inflate.yaml, a Deployment named `inflate` in the
+    # `default` namespace, which failed the iac job on KSV-0014 and KSV-0118.
+    # That manifest is a worked example nothing here deploys.
+    #
+    # The three alternatives were all worse. A .trivyignore entry for those ids
+    # would stop them being checked against *our* workloads, which is the only
+    # place they matter. Skipping `.terraform/modules` undoes
+    # exclude-downloaded-modules: false, which is the defect two settings above
+    # exist to prevent. And narrowing misconfiguration.scanners to terraform
+    # would have worked for this pass while silently narrowing the repository-
+    # wide `fs` pass that shares this file -- quietly ending Dockerfile and
+    # Kubernetes coverage to fix a Kubernetes finding.
+    #
+    # This skips documentation and nothing else: the module's own .tf, which is
+    # what we call and where a real finding would be, is outside examples/.
+    - "**/.terraform/modules/*/examples"
     - .git
+
+    # Agent working directories, for the same reason scripts/check-yaml.py skips
+    # them -- and here the consequence is worse than a slow scan. `.claude/worktrees`
+    # holds complete checkouts of this repository at *older commits*, so a
+    # repository-wide pass finds every file several times over, at several
+    # different ages. That produced ten CRITICAL AWS-0040/AWS-0041 findings for
+    # a public Kubernetes API endpoint that had already been fixed: true of a
+    # stale copy, false of the tree being scanned, and indistinguishable from a
+    # live finding in the output.
+    #
+    # A gate that reports defects which no longer exist is as useless as one
+    # that misses defects that do, and it is more expensive -- somebody has to
+    # chase each one. Does not affect CI, which checks out a clean tree; this is
+    # for the local runs that are supposed to agree with it.
+    - .claude
 
 secret:
   # Default rules. The placeholders in this repository (account ids, zone ids,

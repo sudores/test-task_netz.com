@@ -984,16 +984,42 @@ jobs:
             exit 1
           fi
 
-          alerts="$(jq '[.site[]?.alerts[]?] | length' "${report}")"
+          # The ignore list has to be applied here too, and the first version of
+          # this step did not do that -- it counted every alert in the report,
+          # so an IGNORE line in .zap/rules.tsv could never make the job pass.
+          # Two mechanisms disagreeing about the same decision, with this one
+          # silently winning, which made the documented suppression path a
+          # dead end.
+          #
+          # Read from the rules file rather than duplicated here, so there is
+          # one list. Suppressed alerts are *printed* rather than dropped: a
+          # suppression that stops being needed should be visible in a log
+          # somebody reads, not quietly carried forever.
+          ignored="$(awk -F'\t' '$1 !~ /^#/ && NF >= 2 && $2 == "IGNORE" { print $1 }' .zap/rules.tsv | paste -sd, -)"
+          echo "ignored by .zap/rules.tsv: ${ignored:-none}"
+
+          counted="$(IGNORED="${ignored}" jq -r '
+            ($ENV.IGNORED | split(",") | map(select(length > 0))) as $skip
+            | [ .site[]?.alerts[]? | select((.pluginid | tostring) as $id | $skip | index($id) | not) ]
+          ' "${report}")"
+
+          suppressed="$(IGNORED="${ignored}" jq -r '
+            ($ENV.IGNORED | split(",") | map(select(length > 0))) as $skip
+            | [ .site[]?.alerts[]? | select((.pluginid | tostring) as $id | $skip | index($id)) ]
+            | .[] | "  suppressed: \(.pluginid) \(.alert)"
+          ' "${report}")"
+          [ -n "${suppressed}" ] && echo "${suppressed}"
+
+          alerts="$(jq 'length' <<<"${counted}")"
           if [ "${alerts}" -ne 0 ]; then
-            echo "::error::ZAP raised ${alerts} alert(s); every one of them fails this job by design."
-            jq -r '.site[]?.alerts[]? | "  [\(.riskdesc)] \(.pluginid) \(.alert)"' "${report}"
+            echo "::error::ZAP raised ${alerts} alert(s) that are not suppressed; every one of them fails this job by design."
+            jq -r '.[] | "  [\(.riskdesc)] \(.pluginid) \(.alert)"' <<<"${counted}"
             echo "Fix the finding. A suppression goes in .zap/rules.tsv with a reason -- and read the"
             echo "note there first: a FAIL or WARN line is inert unless the file also has an IGNORE line."
             exit 1
           fi
 
-          echo "ZAP raised no alerts"
+          echo "ZAP raised no unsuppressed alerts"
 
       - name: container logs
         if: always()
