@@ -50,6 +50,67 @@ runs:
   using: composite
 
   steps:
+    # Preflight, before the toolchain and before any credential is minted.
+    #
+    # `role-arn` and `region` arrive from `vars.*` in a GitHub Environment, and
+    # an unset `vars.X` expands to the empty string -- it does not fail the
+    # expression. `required: true` above does not catch that either: the runner
+    # does not enforce `required` on a composite action's inputs, so an empty
+    # value is passed straight through. The first step that noticed was
+    # configure-aws-credentials, and all it could say was
+    #
+    #   Input required and not supplied: aws-region
+    #
+    # which names an input of a third-party action against a variable nobody
+    # here set, and does not mention GitHub Environments at all. Somebody
+    # reading that log looks for `aws-region` in this repository and does not
+    # find it. So the check is here, where the variable names are known.
+    #
+    # It fails the job; it does not skip it. An apply that skips because its
+    # credentials were never configured reports success, and a green
+    # `apply prod` that applied nothing is the worst outcome on offer -- the
+    # whole posture of this repository is that a control which looks present
+    # and is not is the defect. Red until the Environments exist is correct.
+    #
+    # The values are tested for emptiness and never printed: the role ARN
+    # embeds the account id, which is masked further down for that same reason.
+    - name: the GitHub Environment has to carry the role and the region
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        ROLE_ARN: ${{ inputs.role-arn }}
+        REGION: ${{ inputs.region }}
+      run: |
+        set -euo pipefail
+
+        missing=()
+        if [ -z "${ROLE_ARN}" ]; then
+          missing+=("AWS_TERRAFORM_ROLE_ARN  the terraform-exec role in this environment's account, arn:aws:iam::<account>:role/... (tf/modules/cicd-identity)")
+        fi
+        if [ -z "${REGION}" ]; then
+          missing+=("AWS_REGION              the region the state bucket lives in, e.g. eu-central-1 (tf/envs/README.md)")
+        fi
+
+        if [ "${#missing[@]}" -ne 0 ]; then
+          echo "::error::the '${ENVIRONMENT}' GitHub Environment does not set ${#missing[@]} variable(s) this job cannot run without."
+          echo
+          echo "Set these as *variables* (not secrets) on the '${ENVIRONMENT}' Environment:"
+          echo "  Settings -> Environments -> ${ENVIRONMENT} -> Environment variables"
+          echo
+          for entry in "${missing[@]}"; do
+            echo "  ${entry}"
+          done
+          echo
+          echo "They cannot be repository-level: the ARN carries an account id and the Environment is"
+          echo "what carries prod's approval gate, so a repository variable would hand every job the"
+          echo "same account and lose the gate (README.md, 'GitHub Environment variables')."
+          echo
+          echo "Until they are set this job fails, and that is deliberate -- an apply that is skipped"
+          echo "for want of credentials reports success, which is indistinguishable from an apply that"
+          echo "had nothing to do."
+          exit 1
+        fi
+
     # The version comes from .terraform-version rather than a literal here, so
     # that tfenv, this action and anyone reading the repository agree. A minor
     # difference changes plan output, and in 1.11 it also changed what the S3
@@ -60,10 +121,18 @@ runs:
       run: |
         set -euo pipefail
         version="$(tr -d ' \n' < .terraform-version)"
-        case "${version}" in
-          [0-9]*.[0-9]*.[0-9]*) ;;
-          *) echo "::error::.terraform-version does not hold an exact x.y.z version: '${version}'"; exit 1 ;;
-        esac
+
+        # An anchored regex, not a `case` glob. The glob this replaced was
+        # `[0-9]*.[0-9]*.[0-9]*`, where `.` is a literal and every `*` matches
+        # any string at all -- so `1.2.3-rc1`, `1.2.3.4` and `1x.2y.3z` all
+        # satisfied a pattern whose own error message promises an exact x.y.z.
+        # A guard that accepts what it says it rejects is worse than no guard,
+        # because the log shows it passing.
+        if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::.terraform-version does not hold an exact x.y.z version: '${version}'"
+          exit 1
+        fi
+
         echo "terraform=${version}" >> "$GITHUB_OUTPUT"
 
     - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -136,7 +205,7 @@ runs:
 
         if [ "${actual}" != "${expected}" ]; then
           echo "::error::the credentials for ${ENVIRONMENT} resolved to a different account than ${expected} (${backend_file})."
-          echo "The resolved id is masked in this log on purpose; the GitHub Environment's AWS_TF_ROLE_ARN is where to look."
+          echo "The resolved id is masked in this log on purpose; the GitHub Environment's AWS_TERRAFORM_ROLE_ARN is where to look."
           echo "Refusing to continue: in this design the account *is* the environment, so a mismatch means"
           echo "this run would plan one environment against the other's state."
           exit 1

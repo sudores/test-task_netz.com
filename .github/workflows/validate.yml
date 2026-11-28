@@ -363,17 +363,22 @@ jobs:
             --require-hashes -r scripts/requirements.txt
           echo "python=${RUNNER_TEMP}/venv/bin/python" >> "$GITHUB_OUTPUT"
 
-      # The Terraform, scanned *after* init -- which is the only state in which
-      # a downloaded module exists on disk.
+      # The Terraform, scanned with `scan-type: config` over tf/ and *after*
+      # init -- so this pass sees the module tree as init actually resolved it,
+      # including the misconfigurations our wrapper modules cause inside
+      # upstream ones.
       #
-      # This is the pass that can see the misconfigurations our wrapper modules
-      # cause inside upstream ones. The repository-wide `trivy fs` in the
-      # supply-chain job runs on a fresh checkout with no .terraform at all, so
-      # it covers first-party Terraform and nothing else; reading its green
-      # result as "the Terraform is clean" is the mistake this step exists to
-      # stop. `.trivy.yaml` carries the rest of the reasoning, including why
-      # exclude-downloaded-modules is false and what to do with a finding that
-      # is genuinely upstream's.
+      # It is not the only pass that reaches upstream, and the comment here
+      # used to say it was: that the repository-wide `trivy fs` in the
+      # `supply chain` job runs on a fresh checkout with no .terraform, so it
+      # covers first-party Terraform and nothing else. Trivy resolves a
+      # module's `source` itself rather than waiting for init, and the
+      # `supply chain` job demonstrably reports findings inside
+      # terraform-aws-eks from a clean checkout. Both passes can therefore fail
+      # on a file that does not exist in this repository, which is worth
+      # knowing before debugging one. `.trivy.yaml` carries the rest of the
+      # reasoning, including why exclude-downloaded-modules is false and what
+      # to do with a finding that is genuinely upstream's.
       #
       # It blocks, like every other scanner in this file. A scan whose findings
       # do not block is a report, and nobody reads reports.
@@ -579,13 +584,18 @@ jobs:
   # require_code_owner_review cannot help -- it enforces the file, not whether
   # the file is true.
   #
-  # Its own job rather than a step inside `supply chain`, and deliberately
-  # **not** in the ruleset's required checks: while the organisation in this
-  # repository is a placeholder, this job fails, and a required check that
-  # fails for a known reason on every pull request blocks all work and teaches
-  # people to route around checks. So it is loud and visible and does not gate.
-  # The change that creates the teams is the change that adds `codeowners` to
-  # required_status_checks -- see .github/rulesets/README.md.
+  # Its own job rather than a step inside `supply chain`, and it **is** in the
+  # ruleset's required checks -- `{ "context": "codeowners" }` in
+  # .github/rulesets/main.json, matched by this job's display name below.
+  #
+  # It was not, and the reason it was not has been removed rather than waived:
+  # every owner named a team in an organisation that does not exist, so the job
+  # failed on every pull request, and a required check that fails for a known
+  # reason blocks all work and teaches people to route around checks. CODEOWNERS
+  # now names @sudores, the account that actually owns this repository, which
+  # the API resolves -- so the job passes and requiring it costs nothing. Read
+  # .github/CODEOWNERS for what a real deployment would have instead and what a
+  # single owner cannot express.
   codeowners:
     name: codeowners
     runs-on: ubuntu-24.04
@@ -787,7 +797,23 @@ jobs:
             || { echo "::error::malformed JSON is not rejected with 400"; exit 1; }
           [ "$(code -X POST --data '{"merchant_id":"m","amount_cents":-1,"currency":"EUR"}' http://127.0.0.1:8080/api/checkout)" = "422" ] \
             || { echo "::error::a negative amount is not rejected with 422"; exit 1; }
-          [ "$(code -X POST --data "$(head -c 200000 /dev/zero | tr '\0' 'a')" http://127.0.0.1:8080/api/checkout)" = "400" ] \
+          # The oversized body goes to curl from a *file*, not from an
+          # argument. As an argument it never reached the service at all:
+          # execve caps a single argument at MAX_ARG_STRLEN (128 KiB on
+          # Linux), the body has to exceed the handler's 64 KiB
+          # http.MaxBytesReader to be oversized at all, and 200000 bytes sits
+          # between the two. So the step died with
+          #
+          #   /usr/bin/curl: Argument list too long
+          #
+          # and then reported "an oversized body is not rejected" -- a failing
+          # assertion about the service, produced by a test that never made a
+          # request. A check that can fail for a reason unrelated to what it
+          # claims to measure is the thing this file exists to catch, so the
+          # payload now has no size ceiling at all.
+          body="${RUNNER_TEMP}/oversized-body.bin"
+          head -c 200000 /dev/zero | tr '\0' 'a' > "${body}"
+          [ "$(code -X POST --data-binary "@${body}" http://127.0.0.1:8080/api/checkout)" = "400" ] \
             || { echo "::error::an oversized body is not rejected"; exit 1; }
 
           # Method routing. Go 1.22+ patterns return 405 rather than 404 for a

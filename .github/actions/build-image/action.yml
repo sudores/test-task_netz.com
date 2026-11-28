@@ -80,6 +80,22 @@ runs:
         mkdir -p "${layout}"
         tar -xf "${archive}" -C "${layout}"
 
+        # Exactly one manifest, checked before `[0]` is read. The index is
+        # allowed to hold several, and `.manifests[0]` on a multi-entry layout
+        # picks one silently -- so the digest this action publishes, the bytes
+        # `crane push` sends and the digest asserted after the push could all
+        # be describing different things with nothing in any log to say so.
+        # provenance and sbom attestations are off above precisely so there is
+        # one entry; if that ever stops being true, it has to be loud.
+        manifests="$(jq -r '.manifests | length' "${layout}/index.json")"
+        if [ "${manifests}" != "1" ]; then
+          echo "::error::the OCI layout holds ${manifests} manifest(s); this action can only speak for one."
+          echo "A buildx export with provenance and sbom attestations off and a single --platform"
+          echo "produces exactly one. Something changed that, and picking the first entry would"
+          echo "publish a digest for bytes that are not the ones deployed."
+          exit 1
+        fi
+
         digest="$(jq -r '.manifests[0].digest' "${layout}/index.json")"
         case "${digest}" in
           sha256:*) ;;
@@ -99,26 +115,56 @@ runs:
 
         echo "built ${digest}"
 
-    # The gate: HIGH or CRITICAL and the build stops. Scanning the archive
-    # means this step cannot fail for want of credentials and cannot pass by
-    # scanning a stale image -- there is no registry involved.
+    # The gate: HIGH or CRITICAL and the build stops. Scanning what the build
+    # produced means this step cannot fail for want of credentials and cannot
+    # pass by scanning a stale image -- there is no registry involved.
+    #
+    # The input is the unpacked `layout` directory, not the `archive` tar, and
+    # that is not interchangeable. Trivy has two readers for a local image and
+    # an OCI-format tar matches neither:
+    #
+    #   docker-archive  wants manifest.json at the root of the tar. `docker
+    #                   save` writes one; an OCI export does not.
+    #   OCI             wants a *directory* containing index.json.
+    #
+    # So pointing it at image.tar failed with both halves at once -- "file
+    # manifest.json not found in tar" and "stat .../image.tar/index.json: not
+    # a directory" -- which reads like a corrupt archive rather than a format
+    # the reader cannot accept.
+    #
+    # Nothing about the build or the artifact changes to accommodate that. The
+    # layout directory is already what ships: ci.yml uploads it as the
+    # workflow artifact and deploy.yml runs `crane push <layout>` straight out
+    # of it, which copies the manifest byte for byte -- that is what makes
+    # "staging and production run the same bytes" true and what the digest
+    # assertion after the push checks. So the directory is the stronger scan
+    # target as well as the readable one: these are the exact bytes that reach
+    # both registries. The tar is only the intermediate the export writes.
+    #
+    # The alternative was a second `type=docker` export for the scanner alone.
+    # It would have worked and it was rejected: the gate would then pass on an
+    # artifact nobody deploys, which is the shape of defect this repository
+    # keeps finding -- a control that looks present and is measuring something
+    # else.
     - name: scan
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       with:
         scan-type: image
-        input: ${{ steps.build.outputs.archive }}
+        input: ${{ steps.build.outputs.layout }}
         severity: HIGH,CRITICAL
         exit-code: "1"
         ignore-unfixed: false
 
     # Evidence, not a decision -- which is why exit-code is 0. Otherwise a
     # scanner failure here would be indistinguishable from a vulnerability.
+    # Same input as the gate, for the same reason: an SBOM of a different
+    # artifact than the one scanned and shipped is worse than none.
     - name: sbom
       if: inputs.sbom == 'true'
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       with:
         scan-type: image
-        input: ${{ steps.build.outputs.archive }}
+        input: ${{ steps.build.outputs.layout }}
         format: cyclonedx
         output: ${{ steps.build.outputs.sbom }}
         exit-code: "0"

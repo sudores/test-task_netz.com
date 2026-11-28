@@ -38,6 +38,7 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           { "context": "signed by an allowed account" },
+          { "context": "codeowners" },
           { "context": "go" },
           { "context": "sast (codeql)" },
           { "context": "supply chain" },
