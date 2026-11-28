@@ -61,7 +61,7 @@ require_jq() {
 # the overlay directory with `..` and have the Contents API normalise it into
 # somewhere else. A `case` glob would not give that, because `*` in a glob
 # matches `/` too.
-GITOPS_WRITABLE_PATHS='^gitops/apps/[a-z0-9-]+/overlays/(staging|prod)/(kustomization\.yaml|known-good\.json)$'
+GITOPS_WRITABLE_PATHS='^gitops/apps/[a-z0-9-]+/overlays/(stag|main)/(kustomization\.yaml|known-good\.json)$'
 
 # A second use case belongs in the pattern above, deliberately and in a diff
 # CODEOWNERS has to approve -- not in a caller that passes something else.

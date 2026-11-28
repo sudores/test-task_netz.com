@@ -136,9 +136,9 @@ jobs:
           # historical reasons that tf/envs/README.md explains; the mapping is
           # checked against tf/main.tf's accounts map at run time, so a
           # cross-wired pair fails before anything is read.
-          - environment: staging
+          - environment: stag
             backend: envs/stag/main.hcl
-          - environment: prod
+          - environment: main
             backend: envs/main/main.hcl
 
     steps:
@@ -241,9 +241,9 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - environment: staging
+          - environment: stag
             backend: envs/stag/main.hcl
-          - environment: prod
+          - environment: main
             backend: envs/main/main.hcl
 
     steps:

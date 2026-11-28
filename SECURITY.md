@@ -135,7 +135,7 @@ not only by a setting in a web UI.
 **What that pin does not buy.** The claim proves the job *declared* the environment. It says nothing
 about whether that environment has any protection rules on it. Required reviewers, a wait timer and
 a branch restriction are repository settings, invisible from AWS and unassertable by Terraform. If
-nobody configures them, `environment: prod` is a label and there is no approval gate — the IAM pin
+nobody configures them, `environment: main` is a label and there is no approval gate — the IAM pin
 only makes the label impossible to skip. A human still has to make the label mean something, and
 that configuration is listed in the README register as something set once per environment, together
 with the `vars.AWS_DEPLOY_ROLE_ARN` and `vars.AWS_REGION` values the pipeline reads.
@@ -191,7 +191,7 @@ The strongest preventive control in the repository, and the one whose cost is ea
 once you see what it replaced.
 
 **The hole.** The previous version of this module attached its deny statements to
-`aws_iam_role.terraform_exec`'s ARN alone. That role could `CreateRole` `zenith-prod-anything`,
+`aws_iam_role.terraform_exec`'s ARN alone. That role could `CreateRole` `zenith-main-anything`,
 `AttachRolePolicy` `AdministratorAccess` to it, and assume it — three API calls, after which every
 deny in the file was behind the attacker, because it was attached to a role they no longer needed. A
 deny that lives only on the role that happens to be compromised is a deny the attacker walks around.
@@ -363,7 +363,7 @@ wildcard — a wildcard would mean the next secret anyone creates in the account
 cluster by default. `kms:Decrypt` is conditioned on `kms:ViaService = secretsmanager.<region>`, so
 the role cannot use the key directly.
 
-In the cluster, [`gitops/apps/checkout/overlays/prod/secretstore.yaml`](gitops/apps/checkout/overlays/prod/secretstore.yaml)
+In the cluster, [`gitops/apps/checkout/overlays/main/secretstore.yaml`](gitops/apps/checkout/overlays/main/secretstore.yaml)
 is a **namespaced `SecretStore`**, not a `ClusterSecretStore`: a cluster-scoped store is usable from
 any namespace by anything that can create an `ExternalSecret`. It has no `auth` block, which is not
 an omission — without one, External Secrets uses its own controller identity, which is the point.
@@ -629,7 +629,7 @@ but the wrong default to leave behind, because nobody reads the audit results:
 | `checkout-images-signed` | **Pod** only, deliberately: a constraint on `Rollout` alone is satisfied by the manifest ArgoCD applies and says nothing about the pod a controller creates afterwards, and the pod is what runs |
 | `checkout-resources-declared` | a workload with no requests and limits |
 | `checkout-ownership-labels` | a workload missing `app.kubernetes.io/name`, `part-of` or `zenith.ai/environment` — on the workload, not the pod, so the rejection points at the object a human can edit |
-| `checkout-secret-paths` | an `ExternalSecret` naming a remote key outside `zenith-prod/checkout` / `zenith-staging/checkout`, plus `dataFrom.find` and any `ClusterSecretStore` reference |
+| `checkout-secret-paths` | an `ExternalSecret` naming a remote key outside `zenith-main/checkout` / `zenith-stag/checkout`, plus `dataFrom.find` and any `ClusterSecretStore` reference |
 | `no-cluster-admin-bindings` | **cluster-wide**: a binding to `cluster-admin` or `system:masters`, or any grant to `system:authenticated`, `system:unauthenticated` or `system:anonymous` |
 
 ### Why the image constraints are scoped to one namespace
@@ -823,7 +823,7 @@ it; the Terraform role is denied every write to it by the boundary; and a succes
 EventBridge rule, because a successful write is either an operator stopping deploys — exactly when
 the rest of the team should hear about it — or an identity that should not exist.
 
-Rollback is `scripts/rollback.sh prod "reason"`. It needs `gh` and nothing else: no clone, no
+Rollback is `scripts/rollback.sh main "reason"`. It needs `gh` and nothing else: no clone, no
 cluster, no AWS credentials, no kubectl, because the recovery path must work from a phone on a
 train. It has **no approval gate**, deliberately — a gate on the recovery path is a gate on the
 recovery — and what keeps that safe is that it can only return to a digest this environment has
@@ -978,7 +978,7 @@ The compensations are **detective only**, and `.github/rulesets/README.md` tabul
 misses:
 
 - `assert_writable_path` in [`scripts/lib.sh`](scripts/lib.sh) anchors the allowed paths to
-  `^gitops/apps/[a-z0-9-]+/overlays/(staging|prod)/(kustomization\.yaml|known-good\.json)$`, with
+  `^gitops/apps/[a-z0-9-]+/overlays/(stag|main)/(kustomization\.yaml|known-good\.json)$`, with
   the components constrained rather than globbed so no argument can walk out with `..` and have the
   Contents API normalise it. The file's own comment says it is **not a security boundary**: a
   workflow with `contents: write` does not have to call these scripts.

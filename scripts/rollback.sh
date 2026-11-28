@@ -28,7 +28,7 @@ require_gh
 
 usage() {
   cat >&2 <<'USAGE'
-usage: rollback.sh [-y] <staging|prod> <reason> [digest]
+usage: rollback.sh [-y] <stag|main> <reason> [digest]
 
   -y        do not ask for confirmation
   digest    optional; defaults to the recorded known-good digest. Must be a
@@ -55,7 +55,7 @@ if [ -z "${environment}" ] || [ -z "${reason}" ]; then
 fi
 
 case "${environment}" in
-  staging|prod) ;;
+  stag|main) ;;
   *) echo "unknown environment '${environment}'" >&2; usage ;;
 esac
 

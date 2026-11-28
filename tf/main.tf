@@ -34,8 +34,8 @@ locals {
   # a security boundary: an account that is not listed here cannot be planned
   # against, because the lookup fails and the run stops before anything is read.
   accounts = {
-    "200000000002" = "prod"
-    "300000000003" = "staging"
+    "200000000002" = "main"
+    "843079023036" = "stag"
   }
 
   env  = local.accounts[data.aws_caller_identity.current.account_id]
@@ -58,16 +58,16 @@ locals {
   }
 
   fqdn = {
-    prod    = "api.${local.cloudflare.root_domain}"
-    staging = "api.staging.${local.cloudflare.root_domain}"
+    main = "api.${local.cloudflare.root_domain}"
+    stag = "api.staging.${local.cloudflare.root_domain}"
   }[local.env]
 
   # Merchant domains served through Cloudflare for SaaS. One, stubbed, per the
   # brief -- and only in production: issuing certificates for a merchant's real
   # domain from staging would fight production for the same hostname.
   merchants = {
-    prod    = ["merchant-one.example"] # PLACEHOLDER
-    staging = []
+    main = ["merchant-one.example"] # PLACEHOLDER
+    stag = []
   }[local.env]
 
   # Two names owned by the bootstrap stack (tf/s3_state), composed here rather
@@ -94,7 +94,7 @@ module "network" {
   source = "./modules/network"
 
   name     = local.name
-  vpc_cidr = { prod = "10.20.0.0/16", staging = "10.30.0.0/16" }[local.env]
+  vpc_cidr = { main = "10.20.0.0/16", stag = "10.30.0.0/16" }[local.env]
 
   # A NAT gateway per zone in production, one for the whole VPC in staging.
   #
@@ -104,15 +104,15 @@ module "network" {
   # to be rebuilt. In production it is not, because the failure is correlated
   # (every pod loses egress at once) and it arrives at the worst possible time,
   # during the zone event you are already handling.
-  single_nat_gateway = local.env != "prod"
+  single_nat_gateway = local.env != "main"
 
-  flow_logs = local.env == "prod"
+  flow_logs = local.env == "main"
 
   # Production pulls images on every rollout across three zones, and that
   # traffic would otherwise be NAT gateway data processing. In staging the
   # endpoints would cost more than the traffic they save. Costed in
   # COST_NOTES.md.
-  private_registry_endpoints = local.env == "prod"
+  private_registry_endpoints = local.env == "main"
 }
 
 module "cluster" {
@@ -146,11 +146,11 @@ module "cluster" {
   # is genuinely specific to this platform.
   node_groups = {
     platform = {
-      instance_types = { prod = ["m6i.large"], staging = ["t3.large"] }[local.env]
-      min_size       = { prod = 3, staging = 1 }[local.env]
-      max_size       = { prod = 6, staging = 3 }[local.env]
-      desired_size   = { prod = 3, staging = 1 }[local.env]
-      disk_size      = { prod = 50, staging = 30 }[local.env]
+      instance_types = { main = ["m6i.large"], stag = ["t3.large"] }[local.env]
+      min_size       = { main = 3, stag = 1 }[local.env]
+      max_size       = { main = 6, stag = 3 }[local.env]
+      desired_size   = { main = 3, stag = 1 }[local.env]
+      disk_size      = { main = 50, stag = 30 }[local.env]
 
       labels = { (local.platform_pool_taint.key) = local.platform_pool_taint.value }
       taints = { platform = local.platform_pool_taint }
@@ -182,7 +182,7 @@ module "registry" {
   name = local.prefix
 
   # Deep enough to roll back past a bad week, not a bad hour.
-  keep_last_images = { prod = 100, staging = 30 }[local.env]
+  keep_last_images = { main = 100, stag = 30 }[local.env]
 }
 
 module "guardrails" {
@@ -196,7 +196,7 @@ module "guardrails" {
 
   # A daily budget, not a monthly one: a monthly budget tells you about a
   # runaway on the 28th.
-  daily_budget_usd = { prod = 250, staging = 60 }[local.env]
+  daily_budget_usd = { main = 250, stag = 60 }[local.env]
 
   # Without this the budget notification had one destination, the SNS topic --
   # and nothing subscribes to that topic, so the daily budget published into a
@@ -243,7 +243,7 @@ module "detection" {
   # cost of discovering it a few hours later there is acceptable where it is not
   # in a checkout path.
   detector_protections = {
-    prod = {
+    main = {
       object_access    = true
       cluster_audit    = true
       volume_malware   = true
@@ -251,7 +251,7 @@ module "detection" {
       function_network = true
     }
 
-    staging = {
+    stag = {
       object_access    = true
       cluster_audit    = true
       volume_malware   = false
@@ -282,7 +282,7 @@ module "secrets" {
   permissions_boundary_arn = module.cicd_identity.permissions_boundary_policy_arn
 
   # A deleted staging secret should be recreated, not recovered.
-  recovery_window_days = { prod = 30, staging = 7 }[local.env]
+  recovery_window_days = { main = 30, stag = 7 }[local.env]
 }
 
 # The brief's modules/assets, repaired and extended. Named for what it holds:
@@ -295,7 +295,7 @@ module "merchant_assets" {
 
   permissions_boundary_arn = module.cicd_identity.permissions_boundary_policy_arn
 
-  noncurrent_version_retention_days = { prod = 90, staging = 14 }[local.env]
+  noncurrent_version_retention_days = { main = 90, stag = 14 }[local.env]
   access_log_bucket                 = module.guardrails.log_bucket_name
 }
 
@@ -351,7 +351,7 @@ module "edge" {
   # No WAF in staging, per the brief. The risk is written up in SECURITY.md:
   # staging's origin is then protected only by TLS, the ingress and IAM, and
   # staging is exactly where unreviewed code lands first.
-  waf_enabled = local.env == "prod"
+  waf_enabled = local.env == "main"
 
   # The same limit in both environments, where staging used to pass null and
   # therefore ran production's exact bytes with the throttle taken out. Two
@@ -388,7 +388,7 @@ module "gitops" {
   # three-node Redis in production -- affordable because the platform pool
   # already runs three nodes. One replica in staging: if ArgoCD is briefly
   # unavailable there, nothing is serving traffic, a sync just waits.
-  high_availability = local.env == "prod"
+  high_availability = local.env == "main"
 
   # ArgoCD and the admission controllers run on the platform pool, so they have
   # to tolerate its taint.

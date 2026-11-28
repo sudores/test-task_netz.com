@@ -76,4 +76,4 @@ spec:
       # letting staging's constraint also name production's account, since
       # neither cluster can pull from the other's registry anyway (no
       # cross-account registry policy exists; see 0005).
-      - "^(200000000002|300000000003)\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/zenith/[a-z0-9-]+@sha256:[0-9a-f]{64}$"
+      - "^(200000000002|843079023036)\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/zenith/[a-z0-9-]+@sha256:[0-9a-f]{64}$"

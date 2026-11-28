@@ -360,7 +360,7 @@ modules derive the same strings from the same inputs.
    that Argo Rollouts aborted underneath the pipeline.
 8. **Record** the digest as known-good only once that gate has passed, and **roll back** to that
    record on failure — automatically from `deploy.yml`, or by hand with
-   `scripts/rollback.sh prod "<reason>"`. Rollback holds no cloud credentials and has no approval
+   `scripts/rollback.sh main "<reason>"`. Rollback holds no cloud credentials and has no approval
    gate, because a gate on the recovery path is a gate on the recovery; what keeps it safe is that
    it can only return to a digest this environment has already run successfully.
 
@@ -471,7 +471,7 @@ hole rather than an absence.
 | **The us-east-1 alert topic is unencrypted** | KMS keys are regional, so SSE there means a second CMK to protect the name of an IAM API call, and `alias/aws/sns` cannot be granted to EventBridge at all. Scanners will flag it; the justification is the comment, not a suppression |
 | **The origin lock is half wired** | `authenticated_origin_pull` is on at the zone (default true, and the root passes nothing), but it is inert until the ALB verifies the certificate, and the zone-level certificate is Cloudflare's shared one. The `origin_lock` output carrying Cloudflare's published ranges is **consumed by nothing** — there is no security group and no ingress annotation anywhere in the tree |
 | **No NetworkPolicy anywhere** | `/metrics` on 9090 is off the internet (the Ingress names only the `http` port) but reachable from any pod in the cluster. The shape of the right policy, and why it was not guessed at, is in the ArgoCD lane's note: a policy that selects a pod makes that direction deny-by-default, so it must enumerate the ALB's own ingress too — and whether Auto Mode's CNI enforces NetworkPolicy for these pods was not verifiable offline. A policy that is silently not enforced is worse than none |
-| **Two environments' secret prefixes in one constraint** | `checkout-secret-paths` allows `zenith-prod/checkout` *and* `zenith-staging/checkout` in both clusters, because `policy/` is plain YAML with nothing to template from. Harmless today, since the other environment's secret is in another AWS account |
+| **Two environments' secret prefixes in one constraint** | `checkout-secret-paths` allows `zenith-main/checkout` *and* `zenith-stag/checkout` in both clusters, because `policy/` is plain YAML with nothing to template from. Harmless today, since the other environment's secret is in another AWS account |
 | **`admin` and `edit` are not denied** | the roleRef constraint refuses `cluster-admin` and `system:masters`. A RoleBinding to `admin` or `edit` reads every Secret in its namespace and is not refused, because confirming the six upstream charts do not bind them needs the charts rendered |
 | **P95 is measured at the service, not the ingress** | the brief specifies the ingress. ALB latency is in CloudWatch, not VictoriaMetrics, so the SLO rule measures from the Go handler inwards and misses ALB queueing and TLS termination |
 | **Canary weights are replica-weighted** | there is no traffic router, so Rollouts implements a weight by replica count: with 3 replicas the finest canary is 33%, and in staging with 2 the first step is 50%. The `setWeight` numbers are approximate and the Rollout says so |

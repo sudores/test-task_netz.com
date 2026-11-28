@@ -53,7 +53,7 @@ Interim, specifically, in these ways:
   A second merchant tier today means a second directory tree that differs from the first in ways
   review cannot see — which is the exact failure the generator was introduced to prevent, displaced
   one level down from the `Application` into the overlay.
-- **Per-environment difference is expressed by copying.** `overlays/staging` and `overlays/prod`
+- **Per-environment difference is expressed by copying.** `overlays/stag` and `overlays/main`
   hold the same four resources and diverge in replica count, hostnames, tenancy lists and the
   secret store. Nothing asserts they have the same shape, so a patch added to one and forgotten in
   the other is a silent environment skew. A chart would make that difference a values diff.

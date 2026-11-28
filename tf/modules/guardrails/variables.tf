@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Platform name for this environment, e.g. zenith-prod."
+  description = "Platform name for this environment, e.g. zenith-main."
   type        = string
 }
 
@@ -12,7 +12,7 @@ variable "env" {
   type        = string
 
   validation {
-    condition     = contains(["staging", "prod"], var.env)
+    condition     = contains(["stag", "main"], var.env)
     error_message = "env must be staging or prod. An unexpected value here means identity derivation failed -- check which account the credentials belong to."
   }
 }

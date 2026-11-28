@@ -16,7 +16,7 @@
 #   runner_environment= github-hosted                     (see below)
 #
 # The sub pin on `environment:` is the load-bearing one for approvals: a job
-# that does not declare `environment: prod` gets a token whose sub does not
+# that does not declare `environment: main` gets a token whose sub does not
 # match, so bypassing the approval gate does not produce usable credentials --
 # the gate is enforced by IAM, not only by GitHub's UI.
 #

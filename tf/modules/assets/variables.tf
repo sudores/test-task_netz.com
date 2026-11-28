@@ -5,7 +5,7 @@
 # ---------------------------------------------------------------------------
 
 variable "name" {
-  description = "Platform name for this environment, e.g. zenith-prod. The bucket and the reader role are named from it."
+  description = "Platform name for this environment, e.g. zenith-main. The bucket and the reader role are named from it."
   type        = string
 
   validation {

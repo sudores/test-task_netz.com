@@ -37,7 +37,7 @@ resources:
 # or inserting an entry above them would silently redirect the deploy.
 images:
   - name: checkout
-    newName: 300000000003.dkr.ecr.eu-central-1.amazonaws.com/zenith/checkout # PLACEHOLDER account id, see tf/main.tf's local.accounts
+    newName: 843079023036.dkr.ecr.eu-central-1.amazonaws.com/zenith/checkout # PLACEHOLDER account id, see tf/main.tf's local.accounts
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 
 # The same digest, handed to the process so /version can report what the
@@ -106,7 +106,7 @@ labels:
       #
       # Environment is distinguished by cluster here, not by label: each
       # environment is a separate AWS account with its own VictoriaMetrics.
-      zenith.ai/environment: staging
+      zenith.ai/environment: stag
 
 patches:
   # The hostnames this environment serves. The first rule is the public one and

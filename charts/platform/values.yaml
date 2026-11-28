@@ -10,7 +10,7 @@ global:
   # Set by Terraform on install. Everything else here is identical between
   # environments on purpose -- divergence belongs in the per-env overlay paths,
   # not in this file.
-  environment: prod
+  environment: main
 
   repoURL: https://github.com/zenith-ai/checkout-platform.git
   targetRevision: main
@@ -449,7 +449,7 @@ projects:
       - group: external-secrets.io
         kind: ClusterExternalSecret
 
-    # Exactly what `kubectl kustomize gitops/apps/checkout/overlays/prod`
+    # Exactly what `kubectl kustomize gitops/apps/checkout/overlays/main`
     # renders, and nothing else. A whitelist rather than the blacklist it
     # replaces, because a blacklist has to guess what to forbid -- and it
     # guessed `Secret` while leaving `ExternalSecret`, which asks the External

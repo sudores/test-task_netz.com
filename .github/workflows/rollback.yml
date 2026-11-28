@@ -3,7 +3,7 @@
 #
 # One command, from anywhere:
 #
-#   gh workflow run rollback.yml -f environment=prod -f reason="checkout 5xx"
+#   gh workflow run rollback.yml -f environment=main -f reason="checkout 5xx"
 #
 # or, with the wrapper that fills in the obvious parts and shows you the target
 # before it moves:
@@ -64,7 +64,7 @@ on:
       environment:
         description: Environment to roll back
         type: choice
-        options: [staging, prod]
+        options: [stag, main]
         required: true
       reason:
         description: Why (goes in the commit message and the postmortem)

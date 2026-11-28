@@ -562,7 +562,7 @@ jobs:
       - name: render the overlays
         run: |
           set -euo pipefail
-          for environment in staging prod; do
+          for environment in stag main; do
             kubectl kustomize "gitops/apps/checkout/overlays/${environment}" \
               > "${RUNNER_TEMP}/rendered/${environment}.yaml"
             echo "${environment}: $(grep -c '^kind:' "${RUNNER_TEMP}/rendered/${environment}.yaml") objects"
@@ -669,8 +669,8 @@ jobs:
           set -euo pipefail
           "${PYTHON}" scripts/check-manifests.py \
             "${RUNNER_TEMP}/rendered/chart.yaml" \
-            "${RUNNER_TEMP}/rendered/staging.yaml" \
-            "${RUNNER_TEMP}/rendered/prod.yaml"
+            "${RUNNER_TEMP}/rendered/stag.yaml" \
+            "${RUNNER_TEMP}/rendered/main.yaml"
 
   # -------------------------------------------------------------------------
   # Ownership.

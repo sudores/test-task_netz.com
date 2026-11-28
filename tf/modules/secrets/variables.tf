@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Platform name for this environment, e.g. zenith-prod."
+  description = "Platform name for this environment, e.g. zenith-main."
   type        = string
 }
 

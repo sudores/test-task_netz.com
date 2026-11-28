@@ -60,29 +60,35 @@ The single legitimate exception is the one-time bootstrap described in
 `tf/s3_state/README.md`, performed by a human against each account before CI
 exists.
 
-## Why the directories are `main` and `stag`, not `prod` and `staging`
+## Why the environments are `main` and `stag`
 
-They are backend *configurations*, and they are named after the state keys they
-select rather than after the environments: production's state object is
-`platform/main.tfstate` and staging's is `platform/stag.tfstate`. The brief's
-suggested layout used the environment names, and these do not match it.
+These are the environment names, not just directory names, and that is the
+point: the backend directory, the state key, `local.env`, `local.name` and the
+GitHub Environment are all the same two strings. Production is `main` and
+staging is `stag`, in `tf/envs/`, in `local.accounts`, in every `[local.env]`
+map, in `zenith-main`/`zenith-stag`, in `gitops/apps/checkout/overlays/`, and in
+the `environment:` a workflow job declares.
 
-It is a poor pair of names and worth saying so plainly rather than defending:
-`main` reads as a branch and the abbreviation buys nothing. Worse, these are the
-third naming scheme in play — the stack derives environment names from
-`local.accounts`, and the GitHub Environments that the OIDC `sub` claim pins are
-a scheme of their own — so a reader holds a mapping in their head at exactly the
-moment a mistake is expensive. Aligning all three is the obvious cleanup, and
-the thing to know before starting it is that `local.env` is load-bearing in
-three ways at once: it is the key every `[local.env]` map is written against, it
-is a component of `local.name` and therefore of resource and SSM-parameter
-names, and it is interpolated into the deploy role's trust policy as
-`repo:<repo>:environment:<env>`. That last one has to agree with the
-`environment:` a workflow job declares, or the role simply cannot be assumed.
-What makes the current mismatch survivable is that nothing relies on the
-directory name being right:
-`.github/workflows/terraform.yml` carries the environment and the backend file
-as one matrix entry, and a run asserts the account the credentials resolve to
-against the environment the matrix claims, so a cross-wired pair fails before
-anything is read. Renaming is a state-key migration, which is the one operation
-this layout refuses to make casual, so the names stay and this section exists.
+They were not always. The stack used `prod`/`staging` while these directories
+used `main`/`stag`, so a reader held a mapping in their head at exactly the
+moment a mistake is expensive — and the mapping was not cosmetic. `local.env` is
+load-bearing in three ways at once:
+
+| It is | So a mismatch means |
+| --- | --- |
+| the key every `[local.env]` map is written against | the lookup fails and the run stops — loud, and the best of the three |
+| a component of `local.name` | resource names and the SSM pause-switch path diverge from what the pipeline reads, so `deploy.yml` looks for a parameter nobody created |
+| the environment in the deploy role's trust policy, `repo:<repo>:environment:<env>` | **the role cannot be assumed at all.** The token's `sub` carries whatever the job declared; the trust policy demands whatever Terraform interpolated |
+
+The third is the one that justifies the churn of renaming. It is not a
+configuration error that surfaces as a diff — it is an `AssumeRoleWithWebIdentity`
+failure in a pipeline whose credentials have never worked, which reads as an OIDC
+or a permissions problem rather than as a naming one.
+
+So the names are deliberately unimaginative and deliberately identical
+everywhere. `main` reads oddly for an environment — it is a branch name in most
+repositories — and that is the accepted cost of having exactly one string per
+environment instead of two that must be kept in agreement by review.
+
+Renaming again is a state-key migration, which is the one operation this layout
+refuses to make casual (see the section above), so it should be the last time.

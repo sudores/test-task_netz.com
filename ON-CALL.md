@@ -49,7 +49,7 @@ table exists to prevent.
 
 The hostnames are `api.zenith-ai.example` (prod) and `api.staging.zenith-ai.example` (staging), but
 those are placeholder domains in `tf/main.tf`. The authoritative answer, read from the manifest that
-sets it, is `scripts/app-fqdn.sh prod`.
+sets it, is `scripts/app-fqdn.sh main`.
 
 ## First fifteen minutes
 
@@ -83,7 +83,7 @@ cannot disagree about it — which is the most expensive kind of confusion durin
 ### 2. Is it actually broken? Ask from outside
 
 ```sh
-fqdn="$(scripts/app-fqdn.sh prod)"          # or api.zenith-ai.example
+fqdn="$(scripts/app-fqdn.sh main)"          # or api.zenith-ai.example
 
 curl -sS -H 'Cache-Control: no-cache' "https://${fqdn}/version?x=$RANDOM$RANDOM"
 curl -sS -o /dev/null -w '%{http_code}\n' -H 'Cache-Control: no-cache' "https://${fqdn}/healthz?x=$RANDOM$RANDOM"
@@ -129,7 +129,7 @@ or stuck part-way; one digest means the rollout either finished or never started
 Then compare against what Git says should be running:
 
 ```sh
-scripts/rollback.sh prod "<one line: what you observed>"
+scripts/rollback.sh main "<one line: what you observed>"
 ```
 
 and **read the first four lines, then abort at the prompt by typing anything other than `prod`.**
@@ -214,20 +214,20 @@ first; if it is fine, this is the merchant-facing message in
 ### The one command
 
 ```sh
-scripts/rollback.sh prod "checkout 5xx after the 14:02 deploy"
+scripts/rollback.sh main "checkout 5xx after the 14:02 deploy"
 ```
 
 Without a clone, from anything that can run `gh` — or from the Actions tab in a browser:
 
 ```sh
 gh workflow run rollback.yml -R <org>/<repo> \
-  -f environment=prod \
+  -f environment=main \
   -f reason="checkout 5xx after the 14:02 deploy"
 ```
 
 ### What it does
 
-It writes the digest recorded in `gitops/apps/checkout/overlays/prod/known-good.json` into that
+It writes the digest recorded in `gitops/apps/checkout/overlays/main/known-good.json` into that
 overlay's `kustomization.yaml` as a commit, through the GitHub Contents API so that it carries
 GitHub's web-flow signature and satisfies the ArgoCD AppProject's `signatureKeys` check without the
 pipeline holding a signing key ([`scripts/gitops-set-image.sh`](scripts/gitops-set-image.sh)).
@@ -370,12 +370,12 @@ Three consequences for whoever is on call:
 ### The switch
 
 An SSM `String` parameter per environment, named `/${name}/deploys_enabled` where `name` is
-`zenith-<env>` — so `/zenith-prod/deploys_enabled` and `/zenith-staging/deploys_enabled`
+`zenith-<env>` — so `/zenith-main/deploys_enabled` and `/zenith-stag/deploys_enabled`
 ([`tf/modules/guardrails/main.tf`](tf/modules/guardrails/main.tf),
 [`tf/main.tf`](tf/main.tf)).
 
 ```sh
-aws ssm put-parameter --name /zenith-prod/deploys_enabled --value false --type String --overwrite
+aws ssm put-parameter --name /zenith-main/deploys_enabled --value false --type String --overwrite
 ```
 
 Its `value` is under `ignore_changes`, which is the whole point: an operator flips it during an
@@ -657,7 +657,7 @@ says so in the file, and it is in the README register).
 **Action.** The one mitigation that exists is accidental and partial: `POST /api/checkout` sent to
 the ALB's own DNS name gets a 403, because that name is in neither `SHARED_HOSTS` nor `TENANT_HOSTS`
 and the service refuses an unknown `Host` before reading the body
-([`gitops/apps/checkout/overlays/prod/kustomization.yaml`](gitops/apps/checkout/overlays/prod/kustomization.yaml)).
+([`gitops/apps/checkout/overlays/main/kustomization.yaml`](gitops/apps/checkout/overlays/main/kustomization.yaml)).
 It does not protect the other routes. During an incident, the available lever is Cloudflare, which is
 not in the path — so treat this as an escalation and a security incident, not a reliability one. The
 fix is `alb.ingress.kubernetes.io/inbound-cidrs` from Cloudflare's published ranges, which
@@ -672,7 +672,7 @@ public listener at all. Neither is built.
 **Likely cause.** The operator holds one IRSA identity whose trust policy names exactly one service
 account, `system:serviceaccount:external-secrets:external-secrets`, and whose policy lists individual
 secret ARNs rather than a prefix ([`tf/modules/secrets`](tf/modules/secrets);
-[`overlays/prod/secretstore.yaml`](gitops/apps/checkout/overlays/prod/secretstore.yaml) explains why
+[`overlays/main/secretstore.yaml`](gitops/apps/checkout/overlays/main/secretstore.yaml) explains why
 there is no `auth` block). So: a recreated or rotated IRSA role whose new ARN never reached the
 cluster, a missing secret in Secrets Manager, or an `ExternalSecret` whose remote key is outside this
 namespace's allowed prefixes and is being refused at admission by
@@ -882,8 +882,8 @@ things a rehearsal finds and a document does not.
 3. **Restore to a new instance. Never in place.**
    ```sh
    aws rds restore-db-instance-to-point-in-time \
-     --source-db-instance-identifier zenith-prod-checkout \
-     --target-db-instance-identifier zenith-prod-checkout-restore-<yyyymmdd-hhmm> \
+     --source-db-instance-identifier zenith-main-checkout \
+     --target-db-instance-identifier zenith-main-checkout-restore-<yyyymmdd-hhmm> \
      --restore-time <timestamp> \
      --db-subnet-group-name <the isolated-tier subnet group>
    ```
@@ -1178,9 +1178,9 @@ sequence of real actions in staging, each one timed and written down:
 1. Deploy a deliberately broken digest to staging and let the canary analysis abort it. Confirm the
    pipeline's health gate fails on phase 3 rather than passing an aborted canary, and that the
    automatic rollback fires.
-2. Run `scripts/rollback.sh staging "game day"` by hand, from a machine with nothing but `gh`
+2. Run `scripts/rollback.sh stag "game day"` by hand, from a machine with nothing but `gh`
    installed. Time it from command to `/version` reporting the previous digest.
-3. Flip `/zenith-staging/deploys_enabled` to `false`, confirm a deploy refuses at the `publish` job,
+3. Flip `/zenith-stag/deploys_enabled` to `false`, confirm a deploy refuses at the `publish` job,
    then confirm a rollback still succeeds. That is the one claim in this runbook that would be most
    damaging to have wrong.
 4. Scale `argocd-application-controller` to zero, delete a workload resource by hand, and confirm it

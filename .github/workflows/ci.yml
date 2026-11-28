@@ -145,7 +145,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/deploy.yml
     with:
-      environment: staging
+      environment: stag
       digest: ${{ needs.build.outputs.digest }}
       artifact: image-${{ github.sha }}
     permissions:
@@ -173,7 +173,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/deploy.yml
     with:
-      environment: prod
+      environment: main
       digest: ${{ needs.build.outputs.digest }}
       artifact: image-${{ github.sha }}
     permissions:
@@ -206,7 +206,7 @@ jobs:
       # retag is still in flight.
       max-parallel: 1
       matrix:
-        environment: [staging, prod]
+        environment: [stag, main]
 
     environment: ${{ matrix.environment }}
 

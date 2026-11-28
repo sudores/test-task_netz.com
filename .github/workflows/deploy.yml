@@ -324,7 +324,7 @@ jobs:
         env:
           ENVIRONMENT: ${{ inputs.environment }}
           DIGEST: ${{ inputs.digest }}
-          WINDOW: ${{ inputs.environment == 'prod' && '600' || '300' }}
+          WINDOW: ${{ inputs.environment == 'main' && '600' || '300' }}
         run: |
           set -euo pipefail
 

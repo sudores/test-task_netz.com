@@ -38,7 +38,7 @@ Good:
 - No standing human credential can change infrastructure. The audit question "who applied this"
   always has a commit as the answer.
 - The approval gate is an IAM boundary, not a UI setting: a job that does not declare
-  `environment: prod` receives a token whose `sub` does not match.
+  `environment: main` receives a token whose `sub` does not match.
 
 Costs:
 

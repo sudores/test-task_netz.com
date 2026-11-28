@@ -118,7 +118,7 @@ labels:
       #
       # Environment is distinguished by cluster here, not by label: each
       # environment is a separate AWS account with its own VictoriaMetrics.
-      zenith.ai/environment: prod
+      zenith.ai/environment: main
 
 patches:
   # The hostnames this environment serves. The first rule is the public one and

@@ -252,8 +252,8 @@ against the least understood state.
 ### What this platform already does, and what it does not
 
 The implemented rollback path touches no schema at all, and that is deliberate.
-`scripts/rollback.sh prod "<reason>"` dispatches `.github/workflows/rollback.yml`, which resolves
-the target from `gitops/apps/checkout/overlays/prod/known-good.json` — the last digest that was
+`scripts/rollback.sh main "<reason>"` dispatches `.github/workflows/rollback.yml`, which resolves
+the target from `gitops/apps/checkout/overlays/main/known-good.json` — the last digest that was
 deployed *and then passed its health gate* — refuses any override digest that has never passed a
 gate in that environment, and writes it into the overlay's `kustomization.yaml` as a signed commit
 through `scripts/gitops-set-image.sh`. ArgoCD syncs, Argo Rollouts canaries back, and
