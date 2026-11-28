@@ -160,7 +160,10 @@ owns the cluster ([0007](docs/decisions/0007-two-helm-releases-then-gitops.md)) 
 in CI, because no human holds a credential that can change production
 ([0008](docs/decisions/0008-terraform-runs-only-in-ci.md)) · GitHub-hosted runners only, because CI
 is the part of a platform most likely to be compromised and therefore the last place to put a
-machine inside the VPC ([0009](docs/decisions/0009-github-hosted-runners.md)).
+machine inside the VPC ([0009](docs/decisions/0009-github-hosted-runners.md)) · the workload ships as
+a kustomize overlay while every add-on is a chart, which is **interim** rather than designed — it
+fell out of how the pipeline writes a digest, and the target is one chart for everything the platform
+deploys ([0011](docs/decisions/0011-workload-kustomize-is-interim.md)).
 
 ### Staging's deliberate weaknesses
 
@@ -593,6 +596,24 @@ corrected without saying so is no better than one that was never checked.
   `.terraform.lock.hcl`, so `-lockfile=readonly` has something to read. The trusted-workflow
   `fileexists()` precondition also no longer blocks, because `.github/workflows/terraform.yml`
   exists. What stops that workflow now is credentials, above.
+
+### Two deployment idioms, one of them interim
+
+Platform add-ons are pinned upstream Helm charts in `charts/platform/values.yaml`; the workload is a
+kustomize base plus per-environment overlays under `gitops/apps/checkout/`. **The split was not a
+design choice.** It fell out of the promotion mechanism — `scripts/gitops-set-image.sh` writes a
+digest into `images[0]` and a `configMapGenerator` literal, and the generated ConfigMap's content
+hash is what makes a digest change restart the pods at all. kustomize gives that for free.
+
+Declared here because it is the shape of a single-tenant platform wearing a multi-tenant interface:
+`workloads.tiers` has one entry, the two overlays diverge by copying with nothing asserting they have
+the same shape, and the pipeline addresses two list positions by index with a comment rather than a
+constraint standing guard. A second merchant tier means copying a directory tree.
+
+The target is one chart for everything the platform deploys, converging when a second workload
+arrives. [0011](docs/decisions/0011-workload-kustomize-is-interim.md) records what that chart has to
+replicate — above all that a digest change must still change the pod template, since losing it
+produces a deploy that reports success and runs the previous image with every gate green.
 
 ### Also absent
 

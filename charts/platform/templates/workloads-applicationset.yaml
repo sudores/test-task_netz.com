@@ -10,6 +10,11 @@
 # Each generated Application points at the tier's base path plus the overlay for
 # this environment, so the environment name lives in exactly one place
 # (global.environment, set by Terraform at install).
+#
+# The overlay being kustomize while every add-on in this chart is a Helm chart is
+# interim and not a design choice: it fell out of how the pipeline writes a
+# digest. docs/decisions/0011-workload-kustomize-is-interim.md has the mechanism,
+# what a unified chart has to replicate, and the trigger for converging.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
