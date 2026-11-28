@@ -102,7 +102,7 @@ strictly more dangerous credential held in order to avoid a less dangerous one.
 repository — a comment in `tf/providers.tf` saying CI injects it. There is no step in
 [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml) or in
 [`.github/actions/terraform-session/action.yml`](.github/actions/terraform-session/action.yml) that
-fetches it, and `tf/modules/secrets` creates the `cloudflare` container but never a value. So today
+fetches it, and `tf/modules/secret` creates the `cloudflare` container but never a value. So today
 the design is documented and the wire is missing; an apply would fail at the Cloudflare provider.
 It is in [Gaps](#gaps) rather than smoothed over.
 
@@ -201,9 +201,9 @@ deny that lives only on the role that happens to be compromised is a deny the at
 1. One `aws_iam_policy_document.non_negotiable_denies` is used twice — as part of the exec role's
    inline policy, and as the body of a managed policy `zenith-<env>-platform-boundary`.
 2. Every role the stack creates carries that boundary as `permissions_boundary`. `tf/main.tf` wires
-   `module.cicd_identity.permissions_boundary_policy_arn` into `modules/cluster` (which passes it to
+   `module.cicd_identity.permissions_boundary_policy_arn` into `modules/eks` (which passes it to
    the upstream EKS module's three roles as `iam_role_permissions_boundary`,
-   `node_iam_role_permissions_boundary` and per node group), `modules/secrets` and `modules/assets`.
+   `node_iam_role_permissions_boundary` and per node group), `modules/secret` and `modules/assets`.
    Those modules declare the input as **required with a validation**, not optional-with-a-null —
    deliberately, so a missing boundary is a plan-time missing argument rather than an `AccessDenied`
    half way through an apply.
@@ -346,7 +346,7 @@ that it asked for one. The module's own comment says this.
 
 Secrets Manager, read into the cluster by External Secrets Operator over IRSA. Nothing is in Git.
 
-[`tf/modules/secrets/main.tf`](tf/modules/secrets/main.tf) creates secret **containers** and never
+[`tf/modules/secret/main.tf`](tf/modules/secret/main.tf) creates secret **containers** and never
 an `aws_secretsmanager_secret_version`. So no secret material is in the configuration, in a plan or
 in state — values are written out of band, by a human with break-glass access or by whatever issues
 them. That is the part most designs get wrong by committing a sealed secret and calling it solved.
@@ -477,7 +477,7 @@ is a step that fails on `Failed to load module` rather than trusting a green exi
 
 A caveat on the finding itself, because this is a document that is going to be read against the
 code: the comment in `.trivy.yaml` describes the API endpoint as public to `0.0.0.0/0` in the
-present tense, and `tf/modules/cluster/variables.tf` now defaults `endpoint_public_access` to
+present tense, and `tf/modules/eks/variables.tf` now defaults `endpoint_public_access` to
 `false` with paired validations that refuse an enabled endpoint and an empty CIDR list. The comment
 is stale relative to its own code; the scanner setting it argues for is still right.
 
@@ -796,7 +796,7 @@ default posture, a from-scratch apply from a GitHub-hosted runner **cannot reach
 Helm releases fail.** The module fails closed on purpose, so the platform has to choose an access
 path rather than inherit `0.0.0.0/0` because bootstrap was easier that way. The preferred path is an
 ephemeral in-VPC executor for the Helm stage only; the alternatives and their costs are in
-[`tf/modules/cluster/README.md`](tf/modules/cluster/README.md).
+[`tf/modules/eks/README.md`](tf/modules/eks/README.md).
 
 ### Node hardening covers the smaller half of the cluster
 
@@ -950,7 +950,7 @@ controller's own service account token — gets whatever it asks for.
 
 **The real fix is specified and unbuilt:** a role per namespace, trusted from that namespace's own
 service account, with `GetSecretValue` on only that namespace's secrets. The pieces are already
-shaped for it — `modules/secrets` takes an `operator_service_account` object, the AppProject
+shaped for it — `modules/secret` takes an `operator_service_account` object, the AppProject
 structure anticipates a project and namespace per merchant tier — and what is missing is the
 per-namespace role and an ESO deployment model that uses it. Until then the constraint is the
 control and it is one layer, in a webhook, on a cluster where the add-on project is also forbidden

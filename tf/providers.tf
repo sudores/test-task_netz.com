@@ -90,8 +90,8 @@ provider "cloudflare" {
 # states, and it is recorded as a cost of the single-stack decision.
 provider "helm" {
   kubernetes {
-    host                   = module.cluster.api_endpoint
-    cluster_ca_certificate = base64decode(module.cluster.certificate_authority_data)
+    host                   = module.eks.api_endpoint
+    cluster_ca_certificate = base64decode(module.eks.certificate_authority_data)
 
     exec {
       api_version = "client.authentication.k8s.io/v1beta1"

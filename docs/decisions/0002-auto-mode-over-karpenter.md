@@ -59,10 +59,10 @@ Costs, accepted knowingly:
 
 Deliberately cheap, and kept cheap:
 
-1. `compute_config.enabled = false` in `modules/cluster`.
+1. `compute_config.enabled = false` in `modules/eks`.
 2. Add Karpenter as an ArgoCD Application (wave 0) and the controller IRSA role, node role, instance
-   profile, SQS queue and EventBridge rules to `modules/cluster`.
-3. Nothing in the network changes: `modules/network` already tags private subnets with
+   profile, SQS queue and EventBridge rules to `modules/eks`.
+3. Nothing in the network changes: `modules/vpc` already tags private subnets with
    `karpenter.sh/discovery`, which is otherwise unnecessary under Auto Mode and is kept exactly so
    this step is not a network change.
 

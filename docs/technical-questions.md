@@ -22,7 +22,7 @@ out rather than being refused.
 `aws ec2 describe-route-tables --filters Name=association.subnet-id,Values=<the node's subnet>` and
 look for `0.0.0.0/0 → nat-*`; a NAT gateway placed in a private subnet instead of a public one gives
 the same timeout, because the gateway itself then has no route out. This is the candidate I would
-check first here, because `tf/modules/network/main.tf` builds three tiers and one of them is
+check first here, because `tf/modules/vpc/main.tf` builds three tiers and one of them is
 designed to behave exactly this way: `intra_subnets = local.isolated_subnets` is a route table with
 no NAT gateway and no internet gateway at all, intended for the database. A pod scheduled there —
 which happens the moment somebody adds those subnet ids to the cluster's `subnet_ids` or to a custom
@@ -45,12 +45,12 @@ destination, so a rule naming the pod CIDR permits ClusterIP traffic to every se
 and still denies `0.0.0.0/0`. `kubectl get networkpolicy -A` and `kubectl describe` the ones whose
 `podSelector` matches. **In this repository that cause would be the absence of a change, not a
 change**: there is no `NetworkPolicy` anywhere — the word appears only in commentary in
-`gitops/apps/checkout/base/rollout.yaml` and `tf/modules/cluster/README.md`. That absence is itself
+`gitops/apps/checkout/base/rollout.yaml` and `tf/modules/eks/README.md`. That absence is itself
 worth a line in the register: the metrics listener on port 9090 is kept off the Ingress precisely so
 it is unreachable from the internet, and it is reachable from every pod in the cluster.
 
 A wrinkle specific to this cluster: policy enforcement is a `NodeClass` property on Auto Mode
-capacity (`tf/modules/cluster/README.md`), and this repository ships no custom `NodeClass`, so
+capacity (`tf/modules/eks/README.md`), and this repository ships no custom `NodeClass`, so
 enforcement there is AWS's default and unverified. A policy that is enforced on the managed platform
 pool and not on Auto Mode nodes — or the reverse — produces per-node behaviour that reads as a
 scheduling coincidence.
@@ -81,7 +81,7 @@ again a `NodeClass` setting that this repository does not write.
 **A node in a subnet with a different route table than you assume.** Not a configuration error so
 much as a mapping error: `kubectl get pod -o wide` gives the node, `aws ec2 describe-instances
 --instance-ids` gives the subnet, and one more call gives that subnet's associations. The cluster
-passes `subnet_ids = module.network.private_subnet_ids`, and Auto Mode discovers its subnets from
+passes `subnet_ids = module.vpc.private_subnet_ids`, and Auto Mode discovers its subnets from
 the cluster configuration — so today nodes are in the private tier by construction. A custom
 `NodeClass` with its own subnet selector is the single change that ends that guarantee, and it is a
 Kubernetes object, so it would arrive through ArgoCD rather than through a Terraform plan.
@@ -94,7 +94,7 @@ library, empty dependency graph — so this would arrive with the first sidecar 
 
 **IMDS hop limit, which is a credential failure wearing a network failure's clothes.** This one is
 live here. `metadata_options.http_put_response_hop_limit = 1` on the platform node group
-(`tf/modules/cluster/main.tf`) means a packet from a pod to `169.254.169.254` has its TTL decremented
+(`tf/modules/eks/main.tf`) means a packet from a pod to `169.254.169.254` has its TTL decremented
 crossing the veth pair and is discarded before the metadata service answers. That is the control
 working: a compromised container cannot curl the node role's credentials. But an AWS SDK in a pod on
 that pool with no IRSA or Pod Identity configuration falls through its credential chain to the IMDS
@@ -144,7 +144,7 @@ Ranked by what they actually cost:
 anything is deployed — which is the real argument, because the cost is almost entirely a function of
 when you do it. In a VPC, re-addressing is not a resize: a subnet's CIDR cannot be changed, so it is
 new subnets, new ENIs, new node groups, and here a cluster rebuild, because with the VPC CNI pod
-addresses come from the subnet (the `/20` sizing comment in `tf/modules/network/main.tf` says so
+addresses come from the subnet (the `/20` sizing comment in `tf/modules/vpc/main.tf` says so
 explicitly). So the decision rule is blunt: if nothing is deployed, renumber and stop reading. The
 durable version of this is allocation discipline up front — AWS VPC IPAM, or a reviewed register
 that hands out one `/16` per environment before anybody applies. This repository runs the cheap
@@ -287,7 +287,7 @@ against the schema it will meet. Three things I would add, in this order.
 **Where the migration would actually run here is not obvious, and it is a constraint rather than a
 choice.** [0009](decisions/0009-github-hosted-runners.md) accepts "no private network access from CI,
 ever", and names *a database migration run from a pipeline* as one of the things that therefore needs
-a different answer; the intended Postgres sits in `modules/network`'s isolated subnets, which have no
+a different answer; the intended Postgres sits in `modules/vpc`'s isolated subnets, which have no
 NAT gateway and no internet gateway at all. So the migration is either a Kubernetes `Job` in the
 cluster — an ArgoCD `PreSync` hook on its **own** Application, in its own sync wave, with a
 `hook-failed` delete policy, deliberately not on the workload Application so that a Rollout rollback
@@ -323,7 +323,7 @@ reliable exactly when nothing is wrong.
 **A credential and a network path per pod.** Every workload needs the backend's credential, which
 multiplies the secret surface, and a route to it, which multiplies egress. Here that is concrete: in
 staging every log byte would cross the single NAT gateway (`single_nat_gateway = local.env !=
-"prod"`), and `tf/modules/network/main.tf` has no interface endpoint for a logs service — only the
+"prod"`), and `tf/modules/vpc/main.tf` has no interface endpoint for a logs service — only the
 S3 gateway endpoint and, in production only, the two ECR endpoints. The platform would be paying NAT
 data-processing charges on the highest-volume, lowest-value traffic it produces, and a NAT-zone
 failure would take logging out at the same moment it took image pulls out.
@@ -408,7 +408,7 @@ cost-modelling decision more than a scheduling one. Here the floor is three `m6i
 it is the committable part of the fleet.
 
 **Nodes that carry a control you must set yourself.** Licensing, GPU drivers, Windows, a compliance
-AMI, a node agent somebody audits. Auto Mode is the extreme case, and `tf/modules/cluster/README.md`
+AMI, a node agent somebody audits. Auto Mode is the extreme case, and `tf/modules/eks/README.md`
 is explicit about it: the launch templates are AWS's, with no `metadata_options`, no AMI choice and
 no `block_device_mappings`, so `http_put_response_hop_limit = 1`, `instance_metadata_tags =
 disabled` and encrypted gp3 on both Bottlerocket volumes apply to the managed group **and to nothing
@@ -441,7 +441,7 @@ this pod on, and what else was on it" an archaeology problem.** With 30-day metr
 (`vmsingle.retentionPeriod: 30d` in `charts/platform/values.yaml`) and — per Q4 — no log destination
 at all, a node that existed for forty minutes three weeks ago is not reconstructable from this
 platform. That is a direct incident-analysis cost, and it compounds a gap the repository already
-records: `tf/modules/cluster/README.md` states that the IMDS hop limit on Auto Mode nodes has never
+records: `tf/modules/eks/README.md` states that the IMDS hop limit on Auto Mode nodes has never
 been read off a running cluster, and that if it is greater than one, the credential escape the
 managed group closes is open on the majority of the fleet. Drift turns a per-node assertion into
 something you have to keep re-checking rather than something you set once.
@@ -532,7 +532,7 @@ not port — they are reimplemented. What makes that affordable is exactly the p
 [0006](decisions/0006-interface-wrapper-modules.md): the root passes `name`, `vpc_cidr`,
 `single_nat_gateway`, `flow_logs`, `node_groups`, `waf_enabled` — platform vocabulary, never upstream
 or cloud vocabulary — and `tf/main.tf` holds no resources at all. A second implementation of
-`modules/network` and `modules/cluster` behind the same `variables.tf` is a module swap, not a rewrite
+`modules/vpc` and `modules/eks` behind the same `variables.tf` is a module swap, not a rewrite
 of the stack. That is the strongest argument the interface-wrapper decision has, and it is stronger
 than the one 0006 makes for itself, which is only about swapping `terraform-aws-eks` for hand-written
 resources. Where it genuinely breaks is the part that was never portable:
@@ -565,7 +565,7 @@ first are:
 - **Q1.** `kubectl get networkpolicy -A` (expected: nothing), the node subnets' route table
   associations, `kubectl set env daemonset/aws-node -n kube-system --list | grep SNAT`, and the
   two-curl IMDS discriminator. Then read the Auto Mode nodes' `MetadataOptions` with the command in
-  `tf/modules/cluster/README.md`, because the hop-limit claim decides whether the IMDS case applies to
+  `tf/modules/eks/README.md`, because the hop-limit claim decides whether the IMDS case applies to
   the majority of the fleet or to the minority.
 - **Q2.** That neither account has a peering connection, a transit gateway attachment or a propagated
   route to the other — `describe-vpc-peering-connections` and `describe-transit-gateway-attachments`

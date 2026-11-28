@@ -17,8 +17,8 @@ This file documents the one operational detail that does not fit in a comment:
 ```hcl
 provider "helm" {
   kubernetes {
-    host                   = module.cluster.api_endpoint
-    cluster_ca_certificate = base64decode(module.cluster.certificate_authority_data)
+    host                   = module.eks.api_endpoint
+    cluster_ca_certificate = base64decode(module.eks.certificate_authority_data)
     ...
   }
 }
@@ -60,7 +60,7 @@ state, the provider configures from state and a single `apply` is enough.
 ## The step that will actually stop you
 
 `endpoint_public_access` defaults to **false** in
-[`modules/cluster`](modules/cluster/variables.tf), with no override wired in the
+[`modules/eks`](modules/eks/variables.tf), with no override wired in the
 root. So after phase 1 succeeds, the Kubernetes API has no public endpoint, and
 phase 2 runs from a GitHub-hosted runner that is not in the VPC. The `helm`
 provider is now configurable and cannot connect.
@@ -69,7 +69,7 @@ That is deliberate — the alternative default is an API server open to
 `0.0.0.0/0`, which is the finding this repository's Trivy configuration exists
 to talk about — but it means **a from-scratch apply cannot complete from CI as
 committed.** The access paths, with their costs, are in
-[`modules/cluster/README.md`](modules/cluster/README.md); the ephemeral in-VPC
+[`modules/eks/README.md`](modules/eks/README.md); the ephemeral in-VPC
 executor is the preferred one and is also what would fix the break-glass
 procedure, which needs the same reachability.
 

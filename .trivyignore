@@ -36,7 +36,7 @@
 
 # CRITICAL -- "Security group rule allows unrestricted egress to any IP
 # address", at node_groups.tf:218 of terraform-aws-eks pinned to
-# 25c846a384bc66d16cc801d2f851431deb38de5d, reached via tf/modules/cluster and
+# 25c846a384bc66d16cc801d2f851431deb38de5d, reached via tf/modules/eks and
 # tf/main.tf. This is the module's own `egress_all` recommended rule
 # (0.0.0.0/0, all protocols); our wrapper passes no node security group inputs
 # at all, so the rule is upstream's default rather than something this
@@ -50,7 +50,7 @@
 # path a compromised pod would use to reach anything on the internet, and
 # narrowing it is real work that is worth doing -- VPC endpoints for ECR, S3,
 # STS and the EKS API, plus `node_security_group_additional_rules` scoped to
-# them. That is a change in tf/modules/cluster, not here, and it is not a
+# them. That is a change in tf/modules/eks, not here, and it is not a
 # change to make blind: getting the endpoint set wrong strands the nodes.
 #
 # Accepted because the finding is in third-party Terraform pinned by commit,

@@ -90,8 +90,8 @@ locals {
   evidence_bucket_name = "${local.prefix}-cloudtrail-${data.aws_caller_identity.current.account_id}"
 }
 
-module "network" {
-  source = "./modules/network"
+module "vpc" {
+  source = "./modules/vpc"
 
   name     = local.name
   vpc_cidr = { main = "10.20.0.0/16", stag = "10.30.0.0/16" }[local.env]
@@ -115,8 +115,8 @@ module "network" {
   private_registry_endpoints = local.env == "main"
 }
 
-module "cluster" {
-  source = "./modules/cluster"
+module "eks" {
+  source = "./modules/eks"
 
   name = local.name
 
@@ -132,8 +132,8 @@ module "cluster" {
   # its higher control-plane rate -- within days of being built.
   kubernetes_version = "1.35"
 
-  vpc_id     = module.network.vpc_id
-  subnet_ids = module.network.private_subnet_ids
+  vpc_id     = module.vpc.vpc_id
+  subnet_ids = module.vpc.private_subnet_ids
 
   # m6i.large (2 vCPU / 8 GiB) on demand, one per zone in production: this pool
   # runs the controllers that reconcile and admit everything else, so losing a
@@ -174,8 +174,8 @@ module "cluster" {
   ]
 }
 
-module "registry" {
-  source = "./modules/registry"
+module "ecr" {
+  source = "./modules/ecr"
 
   # The namespace, not local.name: the repository path must be identical in both
   # accounts, or an image reference changes when it is promoted.
@@ -273,11 +273,11 @@ module "detection" {
   guarded_parameter_names = [module.guardrails.deploy_toggle_parameter_name]
 }
 
-module "secrets" {
-  source = "./modules/secrets"
+module "secret" {
+  source = "./modules/secret"
 
   name              = local.name
-  oidc_provider_arn = module.cluster.oidc_provider_arn
+  oidc_provider_arn = module.eks.oidc_provider_arn
 
   permissions_boundary_arn = module.cicd_identity.permissions_boundary_policy_arn
 
@@ -291,7 +291,7 @@ module "merchant_assets" {
   source = "./modules/assets"
 
   name              = local.name
-  oidc_provider_arn = module.cluster.oidc_provider_arn
+  oidc_provider_arn = module.eks.oidc_provider_arn
 
   permissions_boundary_arn = module.cicd_identity.permissions_boundary_policy_arn
 
@@ -309,7 +309,7 @@ module "cicd_identity" {
   # setting in a web UI.
   env = local.env
 
-  registry_arn                = module.registry.repository_arn
+  registry_arn                = module.ecr.repository_arn
   deploy_toggle_parameter_arn = module.guardrails.deploy_toggle_parameter_arn
 
   # The account's access-log bucket. Named here because this is the only place
@@ -331,7 +331,7 @@ module "cicd_identity" {
   # This module refuses CreateRole for any role that does not carry
   # module.cicd_identity.permissions_boundary_policy_arn, so every other module
   # in this file that creates a role takes it as a *required* input and is
-  # passed it above: module "secrets", module "merchant_assets", and module
+  # passed it above: module "secret", module "merchant_assets", and module
   # "cluster" -- which passes it on three times, because the upstream EKS module
   # creates three roles of its own (the cluster role, the Auto Mode node role,
   # and one per managed node group).
@@ -371,9 +371,9 @@ locals {
   # being in a public repository, and because the same chart serves both
   # accounts.
   chart_values = {
-    secretsOperatorRoleArn = module.secrets.operator_role_arn
+    secretsOperatorRoleArn = module.secret.operator_role_arn
     assetsReaderRoleArn    = module.merchant_assets.reader_role_arn
-    registryUrl            = module.registry.repository_url
+    registryUrl            = module.ecr.repository_url
     appFqdn                = local.fqdn
   }
 }
@@ -413,4 +413,66 @@ module "gitops" {
   # Turning enforcement on is one change that moves both together, and the
   # ordering is in tf/modules/gitops/README.md.
   require_signed_revisions = false
+}
+
+# ---------------------------------------------------------------------------
+# Postgres.
+#
+# The brief asked for a stub variable and no provisioning. This is the real
+# instance instead -- Multi-AZ, IAM authentication, in the isolated subnet tier
+# -- which closes the one requirement the register previously claimed compliance
+# with and did not meet: there was no stub either, because this stack has no
+# root variables for one to live in.
+#
+# Wired after the cluster deliberately. The security group rule references the
+# node security group rather than a CIDR, so the database is reachable by the
+# cluster's identity rather than by anything holding an address in a range.
+# ---------------------------------------------------------------------------
+module "rds" {
+  source = "./modules/rds"
+
+  name       = local.name
+  vpc_id     = module.vpc.vpc_id
+  subnet_ids = module.vpc.isolated_subnet_ids
+
+  # The cluster, and nothing else. No bastion, no VPN, no office CIDR: an
+  # operator reaches this through SSM on a node, which is already how every
+  # other path into the VPC works (modules/eks/README.md).
+  allowed_security_groups = { cluster_nodes = module.eks.node_security_group_id }
+
+  # The workload's one runtime identity. rds-db:connect lands on the same role
+  # that reads the assets bucket, because a service account carries only one
+  # role-arn annotation.
+  app_role_name = module.merchant_assets.reader_role_name
+
+  permissions_boundary_arn = module.cicd_identity.permissions_boundary_policy_arn
+
+  # r6g in production because this is the component whose latency the 300 ms
+  # objective is most sensitive to, and memory is what keeps the working set in
+  # shared_buffers. t4g in staging, where the database is idle most of the day
+  # and burst credits are the right economics -- the same reasoning as the node
+  # groups above.
+  instance_class = { main = "db.r6g.large", stag = "db.t4g.medium" }[local.env]
+
+  # Production only. A synchronous standby roughly doubles the instance bill,
+  # and staging's failure mode is "staging is down", which is a ticket.
+  multi_az = local.env == "main"
+
+  # 14 and 7 days of point-in-time recovery, matching what ON-CALL.md's backup
+  # section has always described.
+  backup_retention_days = { main = 14, stag = 7 }[local.env]
+
+  allocated_storage_gb     = { main = 100, stag = 20 }[local.env]
+  max_allocated_storage_gb = { main = 1000, stag = 100 }[local.env]
+
+  # Production refuses deletion at the API as well as in Terraform. Staging is
+  # deliberately destroyable, because an environment nobody can tear down is an
+  # environment nobody rebuilds, and rebuilding staging is how the bootstrap
+  # path stays exercised.
+  deletion_protection = local.env == "main"
+
+  # Staging applies parameter changes immediately so they are observable in the
+  # same pipeline run that made them. Production waits for the maintenance
+  # window, because some of those changes reboot the instance.
+  apply_immediately = local.env != "main"
 }

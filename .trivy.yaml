@@ -26,10 +26,10 @@ misconfiguration:
     # pipeline's pass/fail a function of upstream's backlog. The problem is
     # what that argument hides. The cluster's Kubernetes API endpoint used to be
     # public to 0.0.0.0/0, and that finding is not realised in
-    # tf/modules/cluster -- it is realised inside the downloaded
+    # tf/modules/eks -- it is realised inside the downloaded
     # terraform-aws-eks module, from inputs our wrapper passes. So the one
     # exclusion in this file excluded exactly the one finding it most needed to
-    # see. The endpoint now defaults closed (tf/modules/cluster/variables.tf,
+    # see. The endpoint now defaults closed (tf/modules/eks/variables.tf,
     # with paired validations that refuse an enabled endpoint alongside an empty
     # or over-wide CIDR list), but the argument for scanning upstream modules
     # does not depend on that: the next such finding will arrive the same way,

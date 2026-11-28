@@ -67,6 +67,7 @@
 #                  tripwire
 #   s3_state       state protection: Object Lock, the KMS key, the bucket policy
 /tf/modules/cicd-identity/          @sudores
+/tf/modules/rds/                    @sudores
 /tf/modules/guardrails/             @sudores
 /tf/s3_state/                       @sudores
 

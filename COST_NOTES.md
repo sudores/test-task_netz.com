@@ -18,7 +18,7 @@ per configuration item, per key — because the model is what decides whether a 
 traffic, with the fleet, with time, or not at all; it reasons about **relative** magnitude; and it
 quotes a unit rate only where that rate is a published list price, says so, and never multiplies it by
 an invented volume. Figures already written into this repository's comments
-(`tf/modules/network/variables.tf` on NAT and endpoints, `tf/modules/detection/main.tf` on AWS Config,
+(`tf/modules/vpc/variables.tf` on NAT and endpoints, `tf/modules/detection/main.tf` on AWS Config,
 `tf/s3_state/evidence.tf` on KMS) are reused and attributed, not re-derived. Anything marked
 **unverified** must be read off the pricing page or the account before it is quoted to anyone.
 
@@ -48,8 +48,8 @@ trade: the metrics pipeline is ours to run, and it sits on Auto Mode capacity (n
 unlike the admission add-ons), so a consolidation decision can move it.
 
 **CloudWatch still carries two things**: the control-plane log group (`api`, `audit`,
-`authenticator`, 90-day retention, `tf/modules/cluster/variables.tf`) and production's VPC flow logs
-(30-day retention, `tf/modules/network/variables.tf`). Audit logs on a busy cluster are voluminous and
+`authenticator`, 90-day retention, `tf/modules/eks/variables.tf`) and production's VPC flow logs
+(30-day retention, `tf/modules/vpc/variables.tf`). Audit logs on a busy cluster are voluminous and
 flow logs are the most voluminous thing here by a wide margin, which is why their retention is the
 shortest in the stack and why staging runs without them.
 
@@ -60,7 +60,7 @@ shortest in the stack and why staging runs without them.
 only covers what Terraform creates.** On EKS that exclusion is most of the interesting spend — the
 **ALB** comes from the Ingress via Auto Mode's load balancer controller, **EBS volumes** from PVCs via
 its block-storage driver (including the largest volume on the cluster, VictoriaMetrics'), and **Auto
-Mode's nodes and ENIs** from launch templates AWS owns and does not expose. `tf/modules/cluster/main.tf`
+Mode's nodes and ENIs** from launch templates AWS owns and does not expose. `tf/modules/eks/main.tf`
 already says that last part about hardening; the same sentence applies to tags.
 
 So Cost Explorer will show `Environment` correctly on the VPC, NAT gateways, registry, buckets and
@@ -96,7 +96,7 @@ cheap and is the highest-value unimplemented item in this document.
 The honest framing first: **this platform already runs Karpenter.** EKS Auto Mode *is* AWS-operated
 Karpenter — the same `karpenter.sh/v1` NodePool API, with the controller, node AMIs, node IAM role,
 instance profile and SQS interruption queue operated by AWS
-([0002](docs/decisions/0002-auto-mode-over-karpenter.md), `tf/modules/cluster/main.tf`). So the real
+([0002](docs/decisions/0002-auto-mode-over-karpenter.md), `tf/modules/eks/main.tf`). So the real
 comparison is three-way — Cluster Autoscaler, self-installed Karpenter, managed Karpenter — and this
 cluster runs the third for the bulk of its compute and something very close to the first for the
 admission path.
@@ -131,7 +131,7 @@ replaced while nothing is wrong, and every replacement is a drain:
   across the single NAT gateway as billed data processing;
 - **stateful things must be pinned or they move.** CoreDNS is pinned off Auto capacity with a
   `requiredDuringScheduling` nodeAffinity on AWS's own `eks.amazonaws.com/compute-type` label
-  (`tf/modules/cluster/main.tf`), precisely so a consolidation decision cannot evict cluster DNS.
+  (`tf/modules/eks/main.tf`), precisely so a consolidation decision cannot evict cluster DNS.
   VictoriaMetrics is **not** pinned — its PVC follows it, but a metrics gap during consolidation is a
   gap in exactly the window a dashboard gets consulted.
 
@@ -172,7 +172,7 @@ a managed node group rather than a NodePool is the argument for CA being made in
 applies.
 
 The mixture's cost is already written down in [0002](docs/decisions/0002-auto-mode-over-karpenter.md)
-and `tf/modules/cluster/main.tf`: an Auto-Mode-only cluster needs no `vpc-cni`, `kube-proxy` or
+and `tf/modules/eks/main.tf`: an Auto-Mode-only cluster needs no `vpc-cni`, `kube-proxy` or
 CoreDNS add-on because AWS operates them, and the moment non-Auto compute joins all three are required
 again. The node group buys scheduling independence for admission and costs three add-ons back — which
 is why it stays small, and why its bounds are a quorum rather than a capacity plan.
@@ -280,7 +280,7 @@ deploy health gate still works).
 
 What is actually configured, read from the files named, and what each piece costs.
 
-**Auto Mode's built-in NodePools.** `tf/modules/cluster/variables.tf` sets
+**Auto Mode's built-in NodePools.** `tf/modules/eks/variables.tf` sets
 `auto_mode_node_pools = ["system", "general-purpose"]` and its validation accepts only those two.
 There are no custom NodePools and no NodeClass in this repository, so instance-type selection,
 consolidation policy, disruption budgets and node expiry are all AWS's defaults.
@@ -679,7 +679,7 @@ That omission is written in three places because an omitted detective control lo
 forgotten one, and because the deny boundary in `modules/cicd-identity` names Config actions, so
 silence would read as a claim that Config exists.
 
-**ECR enhanced scanning.** `tf/modules/registry/main.tf` sets `aws_ecr_registry_scanning_configuration`
+**ECR enhanced scanning.** `tf/modules/ecr/main.tf` sets `aws_ecr_registry_scanning_configuration`
 to `ENHANCED` with `scan_frequency = "CONTINUOUS_SCAN"` and a `*` filter, on by default in **both**
 environments. That is Amazon Inspector, billed per image scanned initially and per image for continuous
 rescanning, in both accounts, for every image retention keeps — 100 build images in production and 30 in
@@ -699,8 +699,8 @@ charges:
 | `alias/zenith-tfstate` | `tf/s3_state/main.tf` | key-level audit on state, revocation without a bucket-policy change |
 | `alias/zenith-cloudtrail` | `tf/s3_state/evidence.tf` | reading the trail is an auditable event; revocation is a key-policy change |
 | `alias/zenith-<env>-alerts` | `tf/modules/guardrails/main.tf` | the only way an AWS service publisher can be granted encrypt rights |
-| the secrets key | `tf/modules/secrets/main.tf` | Secrets Manager material |
-| the EKS secrets key | `tf/modules/cluster/main.tf` (`create_kms_key = true`) | envelope encryption for Kubernetes secrets in etcd |
+| the secrets key | `tf/modules/secret/main.tf` | Secrets Manager material |
+| the EKS secrets key | `tf/modules/eks/main.tf` (`create_kms_key = true`) | envelope encryption for Kubernetes secrets in etcd |
 
 Per-request charges are kept down where it matters: `bucket_key_enabled` on both the evidence and
 assets buckets caches the data key per bucket rather than per object, which on buckets of many small
@@ -733,7 +733,7 @@ the saving and the risk side by side.
 | 2 replicas not 6 | `overlays/stag/kustomization.yaml` | four replicas' requested capacity | the canary's finest step is 50% of traffic, so staging cannot rehearse a small-weight canary |
 | single-replica ArgoCD | `high_availability = local.env == "prod"` | a second controller, repo server, applicationset controller and API server, plus one Redis instead of a three-node `redis-ha` with anti-affinity | if ArgoCD is briefly unavailable there, nothing is serving traffic and a sync just waits — the cheapest of these |
 | one NAT gateway | `single_nat_gateway = local.env != "prod"` | **roughly 90 USD a month at three zones** (the repository's own figure, `tf/main.tf`), before cross-AZ charges | every private subnet depends on one zone staying healthy — a correlated failure that arrives during the zone event you are already handling |
-| no ECR interface endpoints | `private_registry_endpoints = local.env == "prod"` | **roughly 7 USD a month per endpoint per zone** (`tf/modules/network/variables.tf`), two endpoints × zones | pulls cross the single NAT and are billed as data processing; a NAT-zone failure stops new pods pulling images |
+| no ECR interface endpoints | `private_registry_endpoints = local.env == "prod"` | **roughly 7 USD a month per endpoint per zone** (`tf/modules/vpc/variables.tf`), two endpoints × zones | pulls cross the single NAT and are billed as data processing; a NAT-zone failure stops new pods pulling images |
 | flow logs off | `flow_logs = local.env == "prod"` | the largest CloudWatch ingestion line in the stack | **no record of what talked to what** in the environment most likely to be compromised first. `tf/modules/edge/README.md` calls this one illegitimate |
 | no WAF managed rules | `waf_enabled = local.env == "prod"` | **nothing** — see below | staging's origin is protected only by TLS, the ingress and IAM, and it is where unreviewed code lands first |
 | shorter retention | secrets recovery 7 vs 30 days; asset noncurrent versions 14 vs 90; images kept 30 vs 100 | small storage and Secrets Manager lines | a deleted staging secret is recreated rather than recovered; a shallower rollback history |
@@ -757,7 +757,7 @@ Turning managed rules off in staging reduces no bill; it is a brief requirement 
 owns the rules — which is a correctness problem rather than a cost one, documented there.)
 
 **Log retention is not actually shorter in staging**, which is easy to assume.
-`tf/modules/cluster/variables.tf` sets `log_retention_days = 90` as a module default with no
+`tf/modules/eks/variables.tf` sets `log_retention_days = 90` as a module default with no
 per-environment override, so staging's `api`/`audit`/`authenticator` logs are ingested and stored on
 production's terms. `tf/modules/guardrails/variables.tf` sets the access-log bucket to 90 days and its
 description refuses to make it an environment knob on purpose: retention is a property of the log,
@@ -806,7 +806,7 @@ What I would do first if handed a bill — ranked by value per hour of work, not
 5. **Graviton for the platform node group.** `m7g.large`/`m6g.large` instead of `m6i.large` is a
    standing discount on the three on-demand instances that never scale down, and the interface already
    supports it: `instance_types` and `ami_type` are both per-group inputs
-   (`tf/modules/cluster/variables.tf`), so it is an entry change in `tf/main.tf` plus
+   (`tf/modules/eks/variables.tf`), so it is an entry change in `tf/main.tf` plus
    `BOTTLEROCKET_ARM_64`. The service is a standard-library Go binary, so a multi-arch build is
    `--platform` in the build action; the blocker is arm64 image availability for the platform add-ons
    (Gatekeeper, Ratify, external-secrets, Argo Rollouts, VictoriaMetrics, the OTel contrib collector),
@@ -827,7 +827,7 @@ What I would do first if handed a bill — ranked by value per hour of work, not
 
 8. **Revisit staging's control-plane log retention.** 90 days of `audit` logs for an environment whose
    job is to be rebuilt is the one retention value in the stack that looks like a default rather than a
-   decision, and `tf/modules/cluster/variables.tf` has no per-environment override. The ingestion half
+   decision, and `tf/modules/eks/variables.tf` has no per-environment override. The ingestion half
    is not reduced by retention, so this is storage-only — which is why it is last, and why it should be
    argued against the `guardrails` module's position that retention is a property of the log rather than
    of the environment.

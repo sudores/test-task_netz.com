@@ -31,7 +31,7 @@ global:
 # ---------------------------------------------------------------------------
 # Where the platform's own components run.
 #
-# The taint below is applied by the managed node group in tf/modules/cluster,
+# The taint below is applied by the managed node group in tf/modules/eks,
 # and it is declared in `local.platform_pool_taint` in tf/main.tf because it is a
 # contract between two modules. This is a third copy, and the duplication is
 # real: a Helm chart in Git cannot read Terraform locals, and passing it through
@@ -652,7 +652,7 @@ apps:
       # role's trust policy pins
       # sub=system:serviceaccount:external-secrets:external-secrets, so renaming
       # either half here breaks the assume rather than widening it
-      # (tf/modules/secrets).
+      # (tf/modules/secret).
       #
       # The ARN arrives through `tpl` from the globals Terraform passes at
       # install, because it contains an account id.

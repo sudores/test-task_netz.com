@@ -20,7 +20,7 @@ terraform {
     # available provider packages" before anything was parsed.
     #
     # Of the two halves, the module pins are the researched ones: the call sites
-    # in modules/network and modules/cluster are written against v6 and v21
+    # in modules/vpc and modules/eks are written against v6 and v21
     # input names (isolated_subnets, compute_config, addons), which do not exist
     # in the 5.x/20.x lines. Moving the provider was the change that kept that
     # work; moving the modules back would have discarded it.

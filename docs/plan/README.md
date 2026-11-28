@@ -20,7 +20,7 @@ read-only plan does not need to take the state lock; `plan` never writes state.
 ## What it shows
 
 ```
-Plan: 138 to add, 0 to change, 0 to destroy.
+Plan: 149 to add, 0 to change, 0 to destroy.
 ```
 
 followed by four errors, in two classes.
@@ -28,7 +28,7 @@ followed by four errors, in two classes.
 ### The two-phase stack — 3 × `Invalid count argument`
 
 ```
-on .terraform/modules/cluster.eks/modules/eks-managed-node-group/main.tf line 2,
+on .terraform/modules/eks.eks/modules/eks-managed-node-group/main.tf line 2,
 in data "aws_partition" "current":
    2:   count = var.create && var.partition == "" ? 1 : 0
 
@@ -96,10 +96,10 @@ written nowhere — `plan` writes none, and `init` used a throwaway key
 (`platform/main-render.tfstate`) so staging's own state object was never opened.
 
 ```
-Plan: 156 to add, 0 to change, 0 to destroy.
+Plan: 167 to add, 0 to change, 0 to destroy.
 ```
 
-against staging's 138, with the same four structural errors — the two-phase
+against staging's 149, with the same four structural errors — the two-phase
 `count` problem and the missing CloudTrail key are properties of the stack, not
 of the environment.
 
@@ -115,8 +115,8 @@ declares. That is a claim about code, and this is the first time it has been
 | Resource | Switch |
 | --- | --- |
 | `module.edge.cloudflare_ruleset.waf` | `waf_enabled = local.env == "main"` |
-| `aws_vpc_endpoint.ecr`, `aws_security_group.endpoints`, `aws_vpc_security_group_ingress_rule.endpoints_https` | `private_registry_endpoints = local.env == "main"` |
-| `aws_flow_log.this`, `aws_cloudwatch_log_group.flow_log`, and the flow-log IAM role, policy, attachment and policy document | `flow_logs = local.env == "main"` |
+| `module.vpc.aws_vpc_endpoint.ecr`, `aws_security_group.endpoints`, `aws_vpc_security_group_ingress_rule.endpoints_https` | `private_registry_endpoints = local.env == "main"` |
+| `module.vpc.module.vpc.aws_flow_log.this`, its log group, and the flow-log IAM role, policy, attachment and policy document | `flow_logs = local.env == "main"` |
 
 **Only in staging: nothing.** Staging is a strict subset of production. There is
 no resource that exists in one environment because somebody edited one copy of a

@@ -30,7 +30,7 @@ Two ways to close the loop, both legitimate:
 Option 2 is the one to run in production, because it reconciles on its own when
 the ALB is replaced. It needs a Cloudflare API token scoped to DNS edits for
 this zone, which is why `cloudflare` is one of the secret containers created by
-`modules/secrets`.
+`modules/secret`.
 
 ## The origin lock
 
@@ -128,7 +128,7 @@ windows**. Which are not: **no rate limit** (fixed here), **no WAF managed
 rules** (the zone is shared with production, so the ruleset is already paid for
 — see below), and **no VPC flow logs**, which removes the only record of what
 talked to what in the environment most likely to be compromised first. The flow
-logs belong to `modules/network`, so they are reported rather than changed here.
+logs belong to `modules/vpc`, so they are reported rather than changed here.
 
 ### One zone, two stacks — a collision this module cannot fix
 
@@ -192,7 +192,7 @@ federation for API tokens, so there is no equivalent of the AWS path where CI
 holds nothing at rest. The gap is therefore structural, not an oversight, and
 the mitigations that remain are the ones above plus IP restriction — which does
 not apply, because GitHub-hosted runners have no stable egress range (the same
-reason `modules/cluster` cannot allowlist CI at the Kubernetes API). The only
+reason `modules/eks` cannot allowlist CI at the Kubernetes API). The only
 real reduction left is to narrow what the token can do: `external-dns` owning
 the records in-cluster (option 2 above) would leave Terraform a token without
 DNS edit at all.

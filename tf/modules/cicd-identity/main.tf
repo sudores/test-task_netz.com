@@ -643,9 +643,9 @@ data "aws_iam_policy_document" "non_negotiable_denies" {
 # boundary and the reason most of them are quietly disabled later:
 #
 #   1. Every module that creates an IAM role must set permissions_boundary to
-#      this policy, or CreateRole is refused -- so modules/secrets,
-#      modules/assets and modules/cluster each take it as a *required* input,
-#      and modules/cluster passes it on three times because the upstream EKS
+#      this policy, or CreateRole is refused -- so modules/secret,
+#      modules/assets and modules/eks each take it as a *required* input,
+#      and modules/eks passes it on three times because the upstream EKS
 #      module creates three roles of its own. Required, not optional: an
 #      optional input would turn a plan-time missing argument into an
 #      AccessDenied part-way through an apply.

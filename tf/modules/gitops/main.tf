@@ -302,7 +302,7 @@ resource "helm_release" "platform" {
     # edit is ArgoCD self-healing the object from Git, which is also the thing
     # being constrained. The control that does not depend on the constrained
     # component is external: an alert on AppProject mutation from the audit log
-    # (`authenticator`/`audit` are on in modules/cluster), which is a GitOps and
+    # (`authenticator`/`audit` are on in modules/eks), which is a GitOps and
     # observability change rather than one this module can make.
     #
     # One consequence for incident response, since it changes a guarantee that

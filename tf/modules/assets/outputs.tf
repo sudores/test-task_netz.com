@@ -17,6 +17,19 @@ output "bucket_regional_domain_name" {
   value       = aws_s3_bucket.assets.bucket_regional_domain_name
 }
 
+output "reader_role_name" {
+  description = <<-EOT
+    Name of the workload's IRSA role.
+
+    The name as well as the ARN, because an IAM attachment takes the name while
+    a trust policy takes the ARN -- and the workload has exactly one runtime
+    identity, since a Kubernetes service account carries only one role-arn
+    annotation. So every grant the application needs lands on this role, and
+    modules/rds attaches `rds-db:connect` to it by this name.
+  EOT
+  value       = aws_iam_role.assets_reader.name
+}
+
 output "reader_role_arn" {
   description = "ARN to annotate on the service account as eks.amazonaws.com/role-arn."
   value       = aws_iam_role.assets_reader.arn

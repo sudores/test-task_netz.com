@@ -207,7 +207,7 @@ cannot get wrong again:
    then the digest is asserted to be unchanged, so there is no window in which a tag could resolve
    to different bytes than the ones examined.
 4. **Tags are immutable in the registry.** The false-pass in the last table row needs a mutable tag
-   to be dangerous. `image_tag_mutability = "IMMUTABLE"` in `tf/modules/registry` removes the
+   to be dangerous. `image_tag_mutability = "IMMUTABLE"` in `tf/modules/ecr` removes the
    mechanism.
 
 And one piece of hygiene that would have cut the debugging time in half: the run's three failures

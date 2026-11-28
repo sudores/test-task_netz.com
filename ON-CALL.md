@@ -37,13 +37,13 @@ pager goes off rather than after.
 | GitHub, via `gh` | **Yes**, with an authenticated account | The rollback is a commit through the GitHub API and nothing else |
 | The public hostname (`/healthz`, `/readyz`, `/version`) | **Yes** | Internet-facing through Cloudflare. `/version` is throttled at the edge, not blocked, precisely so this stays possible ([`tf/modules/edge/variables.tf`](tf/modules/edge/variables.tf), `operational_paths`) |
 | `/metrics` | **No**, and deliberately | A separate listener on 9090 that the Ingress never exposes ([`gitops/apps/checkout/base/rollout.yaml`](gitops/apps/checkout/base/rollout.yaml)), and blocked at the edge as well |
-| The Kubernetes API (`kubectl`, `argocd`) | **No** | `endpoint_public_access = false` and `public_access_cidrs = []` by default, and `tf/main.tf` does not override them ([`tf/modules/cluster/variables.tf`](tf/modules/cluster/variables.tf)). There is no public endpoint to authenticate to |
+| The Kubernetes API (`kubectl`, `argocd`) | **No** | `endpoint_public_access = false` and `public_access_cidrs = []` by default, and `tf/main.tf` does not override them ([`tf/modules/eks/variables.tf`](tf/modules/eks/variables.tf)). There is no public endpoint to authenticate to |
 | AWS APIs (`aws ssm`, `aws rds`) | Only by assuming a role | No human holds a standing credential. The only human identity in the account is the break-glass role, MFA-gated, and its use is alarmed ([`tf/s3_state/break_glass.tf`](tf/s3_state/break_glass.tf)) |
 
 The consequence is the single most important fact in this runbook: **the fast path out of an incident
 is GitHub, not the cluster.** Everything that needs `kubectl` — the break-glass procedure included —
 needs an access path that this repository documents and does not build
-([`tf/modules/cluster/README.md`](tf/modules/cluster/README.md), "The access paths, and what each
+([`tf/modules/eks/README.md`](tf/modules/eks/README.md), "The access paths, and what each
 costs"). Reaching for `kubectl` at 03:00 and discovering there is no endpoint is the failure this
 table exists to prevent.
 
@@ -671,7 +671,7 @@ public listener at all. Neither is built.
 
 **Likely cause.** The operator holds one IRSA identity whose trust policy names exactly one service
 account, `system:serviceaccount:external-secrets:external-secrets`, and whose policy lists individual
-secret ARNs rather than a prefix ([`tf/modules/secrets`](tf/modules/secrets);
+secret ARNs rather than a prefix ([`tf/modules/secret`](tf/modules/secret);
 [`overlays/main/secretstore.yaml`](gitops/apps/checkout/overlays/main/secretstore.yaml) explains why
 there is no `auth` block). So: a recreated or rotated IRSA role whose new ARN never reached the
 cluster, a missing secret in Secrets Manager, or an `ExternalSecret` whose remote key is outside this
@@ -805,19 +805,27 @@ That third field is the one that exists for this platform in particular. A merch
 surfaces that rather than waiting on it — because it cannot make somebody else change their DNS. When
 that is the cause, the update is a request, not an apology, and saying so plainly resolves it faster.
 
-## Backups, if the Postgres existed
+## Backups
 
-**There is no Postgres.** Not in Terraform, not as a stub file — there is no `tf/postgres.tf`. The
-only places it exists in this repository are the register row in [`README.md`](README.md), the
-**isolated** subnet tier that was built for it
-([`tf/modules/network/main.tf`](tf/modules/network/main.tf): a route table with no NAT gateway and no
-internet gateway at all, reachable from S3 through the gateway endpoint so it still has no egress),
-and the already-wired-and-unused `SecretStore` / `ExternalSecret` pair in the overlays.
+**The Postgres exists now**, in [`tf/modules/rds`](tf/modules/rds), and this section used to open by
+saying it did not. The shape it describes is the shape that was built — `db.r6g.large` **Multi-AZ**
+in production and `db.t4g.medium` single-AZ in staging, in the **isolated** subnet tier
+([`tf/modules/vpc/main.tf`](tf/modules/vpc/main.tf): a route table with no NAT gateway and no
+internet gateway at all), with **IAM database authentication** so the application holds no password,
+and 14-day / 7-day backup retention.
 
-So this section is a design, written as one, with every number traceable to the register row rather
-than invented here. The intended shape: `db.r6g.large` **Multi-AZ** in production and
-`db.t4g.medium` single-AZ in staging, in the isolated subnets, with **IAM database authentication**
-so there is no password to rotate or leak, and 14-day / 7-day backup retention.
+Two qualifications, because "exists" is doing less work here than it looks:
+
+- **Nothing has been applied.** The instance is planned, not created — `docs/plan/stag.plan.txt`
+  shows it among 149 resources. So every number below is now traceable to a resource rather than to
+  a register row, which is a real improvement, and still describes an instance nobody has restored.
+- **The restore procedure has never been run**, and the section at the end of this document says so
+  at more length. An unrehearsed restore is not a backup strategy.
+
+What is genuinely still missing rather than merely unapplied: the **cross-account snapshot copy**,
+called out in the table below as "should exist; does not". The dedicated CMK in `modules/rds` is
+what makes it possible at all — a snapshot encrypted with `aws/rds` cannot be shared with another
+account, because that key's policy cannot be edited — but no copy is configured.
 
 ### Frequency and retention
 
@@ -863,7 +871,7 @@ either.
 
 Storage encrypted with a **customer-managed** KMS key, like Terraform state
 ([`tf/s3_state/main.tf`](tf/s3_state/main.tf)) and the cluster's Kubernetes-secret envelope
-([`tf/modules/cluster/main.tf`](tf/modules/cluster/main.tf)). A CMK rather than the AWS-managed key
+([`tf/modules/eks/main.tf`](tf/modules/eks/main.tf)). A CMK rather than the AWS-managed key
 for the same two reasons as elsewhere: key-level audit, and the ability to revoke access without
 touching the resource.
 
@@ -927,9 +935,9 @@ this section describes an intention, and the only honest RTO is "unknown".
 | Layer | Production | Staging | Source |
 | --- | --- | --- | --- |
 | EKS control plane | AWS-operated across zones | same | not ours to lose |
-| Subnets | private `/20`, isolated `/24`, public `/24` — one of each in **every** zone the region offers | same | [`tf/modules/network/main.tf`](tf/modules/network/main.tf) |
+| Subnets | private `/20`, isolated `/24`, public `/24` — one of each in **every** zone the region offers | same | [`tf/modules/vpc/main.tf`](tf/modules/vpc/main.tf) |
 | Platform node pool | `min_size = 3`, one per zone, `m6i.large` on demand | `min_size = 1`, `t3.large` burstable | [`tf/main.tf`](tf/main.tf) |
-| Auto Mode capacity | AWS-operated, scales across the private subnets | same | [`tf/modules/cluster/main.tf`](tf/modules/cluster/main.tf) |
+| Auto Mode capacity | AWS-operated, scales across the private subnets | same | [`tf/modules/eks/main.tf`](tf/modules/eks/main.tf) |
 | Checkout pods | 6 replicas, `maxSkew: 1` on `topology.kubernetes.io/zone`, **`DoNotSchedule`** | 2 replicas, same constraint | [`rollout.yaml`](gitops/apps/checkout/base/rollout.yaml) |
 | NAT egress | **one gateway per zone** | **one gateway, whole VPC** | [`tf/main.tf`](tf/main.tf) |
 | ECR VPC endpoints | yes | **no** | [`tf/main.tf`](tf/main.tf) |
@@ -1035,7 +1043,7 @@ the cluster from Git: the clone plus credentials for an account is the complete 
   note that a rebuild is precisely the moment an unrehearsed restore gets rehearsed, under the worst
   possible conditions.
 - **Secret material.** Terraform creates empty **containers** only, by design, so no secret reaches
-  state ([`tf/modules/secrets`](tf/modules/secrets)). The values were written out of band and are in
+  state ([`tf/modules/secret`](tf/modules/secret)). The values were written out of band and are in
   Secrets Manager's recovery window — 30 days in prod, 7 in staging — or nowhere. A rebuilt platform
   has a `SecretStore`, an `ExternalSecret`, and nothing behind them.
 - **The Cloudflare API token.** The one long-lived credential in a platform that otherwise holds
@@ -1072,11 +1080,11 @@ precondition.
    cluster module's outputs, which are unknown before the cluster exists.
 
    **This is the step that will stop you.** The Kubernetes API has no public endpoint by default
-   ([`tf/modules/cluster/variables.tf`](tf/modules/cluster/variables.tf)), so the second apply
+   ([`tf/modules/eks/variables.tf`](tf/modules/eks/variables.tf)), so the second apply
    cannot reach the cluster from a GitHub-hosted runner as this repository stands, and the two Helm
    releases fail. That is the module failing closed rather than inheriting `0.0.0.0/0`, and it means
    a from-scratch rebuild needs one of the access paths in
-   [`tf/modules/cluster/README.md`](tf/modules/cluster/README.md) — an ephemeral in-VPC executor for
+   [`tf/modules/eks/README.md`](tf/modules/eks/README.md) — an ephemeral in-VPC executor for
    the Helm stage is the preferred one — or the public endpoint enabled with a CIDR list as the
    documented interim. **It is the single largest unrehearsed step in this rebuild.**
 5. **Let ArgoCD converge.** The root Application picks up `charts/platform` from Git and the sync
@@ -1165,7 +1173,7 @@ is read under pressure, by somebody who has no time to verify it.
   never been performed, and no restore has ever been attempted — because there is nothing to restore.
 - **Several procedures need access that does not exist yet.** Every `kubectl` command here, the
   break-glass procedure included, needs an access path to a Kubernetes API that has no public
-  endpoint. That path is documented in `tf/modules/cluster/README.md` and not built.
+  endpoint. That path is documented in `tf/modules/eks/README.md` and not built.
 - **Specific things that would be discovered in the first five minutes of a real incident:** whether
   the application controller is a StatefulSet or a Deployment in the chart version actually
   installed; whether the AnalysisTemplate's VictoriaMetrics address resolves; whether Cloudflare for

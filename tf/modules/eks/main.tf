@@ -59,7 +59,7 @@ locals {
 #
 # This is a per-account, per-region setting rather than a per-cluster one. It is
 # declared here anyway, for the same reason enhanced scanning is declared in
-# modules/registry: each environment is its own account
+# modules/ecr: each environment is its own account
 # (docs/decisions/0004-state-in-each-account.md), so there is exactly one caller
 # per region and no second owner to fight over the value.
 #

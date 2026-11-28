@@ -1,36 +1,44 @@
 module.edge.data.cloudflare_ip_ranges.cloudflare: Reading...
-module.edge.data.cloudflare_ip_ranges.cloudflare: Read complete after 1s
+module.edge.data.cloudflare_ip_ranges.cloudflare: Read complete after 0s
 data.aws_caller_identity.current: Reading...
 data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
-module.network.module.vpc.data.aws_iam_policy_document.flow_log_cloudwatch_assume_role[0]: Reading...
-module.cicd_identity.data.aws_caller_identity.current: Reading...
-module.network.module.vpc.data.aws_region.current[0]: Reading...
-module.detection.data.aws_caller_identity.current: Reading...
-module.merchant_assets.data.aws_region.current: Reading...
-module.merchant_assets.data.aws_region.current: Read complete after 0s [id=eu-central-1]
-module.network.module.vpc.data.aws_region.current[0]: Read complete after 0s [id=eu-central-1]
-module.network.module.vpc.data.aws_iam_policy_document.flow_log_cloudwatch_assume_role[0]: Read complete after 0s [id=1021377347]
+module.vpc.module.vpc.data.aws_partition.current[0]: Reading...
+module.rds.data.aws_region.current: Reading...
+module.rds.data.aws_partition.current: Reading...
+module.vpc.data.aws_availability_zones.available: Reading...
+module.guardrails.data.aws_caller_identity.current: Reading...
 module.detection.data.aws_kms_alias.evidence: Reading...
 module.merchant_assets.data.aws_caller_identity.current: Reading...
-module.network.data.aws_region.current: Reading...
-module.network.data.aws_region.current: Read complete after 0s [id=eu-central-1]
-module.network.module.vpc.data.aws_caller_identity.current[0]: Reading...
+module.rds.data.aws_region.current: Read complete after 0s [id=eu-central-1]
+module.rds.data.aws_partition.current: Read complete after 0s [id=aws]
+module.vpc.module.vpc.data.aws_partition.current[0]: Read complete after 0s [id=aws]
+module.vpc.module.vpc.data.aws_caller_identity.current[0]: Reading...
+module.vpc.module.vpc.data.aws_iam_policy_document.flow_log_cloudwatch_assume_role[0]: Reading...
+module.vpc.data.aws_region.current: Reading...
+module.vpc.data.aws_region.current: Read complete after 0s [id=eu-central-1]
+module.vpc.module.vpc.data.aws_iam_policy_document.flow_log_cloudwatch_assume_role[0]: Read complete after 0s [id=1021377347]
+module.secret.data.aws_region.current: Reading...
+module.merchant_assets.data.aws_region.current: Reading...
+module.secret.data.aws_region.current: Read complete after 0s [id=eu-central-1]
+module.merchant_assets.data.aws_region.current: Read complete after 0s [id=eu-central-1]
+module.vpc.module.vpc.data.aws_region.current[0]: Reading...
+module.vpc.module.vpc.data.aws_region.current[0]: Read complete after 0s [id=eu-central-1]
+module.rds.data.aws_caller_identity.current: Reading...
+module.detection.data.aws_caller_identity.current: Reading...
+module.cicd_identity.data.aws_caller_identity.current: Reading...
 module.guardrails.data.aws_region.current: Reading...
 module.guardrails.data.aws_region.current: Read complete after 0s [id=eu-central-1]
-module.secrets.data.aws_region.current: Reading...
-module.guardrails.data.aws_caller_identity.current: Reading...
-module.network.module.vpc.data.aws_partition.current[0]: Reading...
-module.secrets.data.aws_region.current: Read complete after 0s [id=eu-central-1]
-module.network.module.vpc.data.aws_partition.current[0]: Read complete after 0s [id=aws]
-module.network.data.aws_availability_zones.available: Reading...
-module.cicd_identity.data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
-module.detection.data.aws_caller_identity.current: Read complete after 1s [id=843079023036]
-module.merchant_assets.data.aws_caller_identity.current: Read complete after 1s [id=843079023036]
-module.guardrails.data.aws_caller_identity.current: Read complete after 1s [id=843079023036]
-module.network.module.vpc.data.aws_caller_identity.current[0]: Read complete after 1s [id=843079023036]
+module.guardrails.data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
 module.guardrails.data.aws_iam_policy_document.alerts_key: Reading...
 module.guardrails.data.aws_iam_policy_document.alerts_key: Read complete after 0s [id=4274589885]
-module.network.data.aws_availability_zones.available: Read complete after 1s [id=eu-central-1]
+module.merchant_assets.data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
+module.vpc.module.vpc.data.aws_caller_identity.current[0]: Read complete after 0s [id=843079023036]
+module.cicd_identity.data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
+module.rds.data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
+module.detection.data.aws_caller_identity.current: Read complete after 0s [id=843079023036]
+module.rds.data.aws_iam_policy_document.monitoring_assume[0]: Reading...
+module.rds.data.aws_iam_policy_document.monitoring_assume[0]: Read complete after 0s [id=4207587124]
+module.vpc.data.aws_availability_zones.available: Read complete after 0s [id=eu-central-1]
 
 Terraform used the selected providers to generate the following execution
 plan. Resource actions are indicated with the following symbols:
@@ -713,13 +721,6 @@ Terraform planned the following actions, but then encountered a problem:
       + role       = "zenith-main-terraform-exec"
     }
 
-  # module.cluster.aws_ebs_encryption_by_default.this[0] will be created
-  + resource "aws_ebs_encryption_by_default" "this" {
-      + enabled = true
-      + id      = (known after apply)
-      + region  = "eu-central-1"
-    }
-
   # module.detection.data.aws_iam_policy_document.alerts will be read during apply
   # (config refers to values not yet known)
  <= data "aws_iam_policy_document" "alerts" {
@@ -1026,6 +1027,110 @@ Terraform planned the following actions, but then encountered a problem:
       + topic_arn                       = (known after apply)
     }
 
+  # module.ecr.aws_ecr_lifecycle_policy.this will be created
+  + resource "aws_ecr_lifecycle_policy" "this" {
+      + id          = (known after apply)
+      + policy      = jsonencode(
+            {
+              + rules = [
+                  + {
+                      + action       = {
+                          + type = "expire"
+                        }
+                      + description  = "Release-tagged images: bounded, but never by the build rule"
+                      + rulePriority = 1
+                      + selection    = {
+                          + countNumber   = 500
+                          + countType     = "imageCountMoreThan"
+                          + tagPrefixList = [
+                              + "v",
+                            ]
+                          + tagStatus     = "tagged"
+                        }
+                    },
+                  + {
+                      + action       = {
+                          + type = "expire"
+                        }
+                      + description  = "Expire untagged images"
+                      + rulePriority = 2
+                      + selection    = {
+                          + countNumber = 7
+                          + countType   = "sinceImagePushed"
+                          + countUnit   = "days"
+                          + tagStatus   = "untagged"
+                        }
+                    },
+                  + {
+                      + action       = {
+                          + type = "expire"
+                        }
+                      + description  = "Keep the most recent build-tagged images, expire the rest"
+                      + rulePriority = 3
+                      + selection    = {
+                          + countNumber   = 100
+                          + countType     = "imageCountMoreThan"
+                          + tagPrefixList = [
+                              + "sha-",
+                            ]
+                          + tagStatus     = "tagged"
+                        }
+                    },
+                ]
+            }
+        )
+      + region      = "eu-central-1"
+      + registry_id = (known after apply)
+      + repository  = "zenith/checkout"
+    }
+
+  # module.ecr.aws_ecr_registry_scanning_configuration.this[0] will be created
+  + resource "aws_ecr_registry_scanning_configuration" "this" {
+      + id          = (known after apply)
+      + region      = "eu-central-1"
+      + registry_id = (known after apply)
+      + scan_type   = "ENHANCED"
+
+      + rule {
+          + scan_frequency = "CONTINUOUS_SCAN"
+
+          + repository_filter {
+              + filter      = "*"
+              + filter_type = "WILDCARD"
+            }
+        }
+    }
+
+  # module.ecr.aws_ecr_repository.this will be created
+  + resource "aws_ecr_repository" "this" {
+      + arn                  = (known after apply)
+      + force_delete         = false
+      + id                   = (known after apply)
+      + image_tag_mutability = "IMMUTABLE"
+      + name                 = "zenith/checkout"
+      + region               = "eu-central-1"
+      + registry_id          = (known after apply)
+      + repository_url       = (known after apply)
+      + tags                 = {
+          + "Component" = "registry"
+        }
+      + tags_all             = {
+          + "Component"   = "registry"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+
+      + encryption_configuration {
+          + encryption_type = "AES256"
+          + kms_key         = (known after apply)
+        }
+
+      + image_scanning_configuration {
+          + scan_on_push = true
+        }
+    }
+
   # module.edge.cloudflare_ruleset.cache will be created
   + resource "cloudflare_ruleset" "cache" {
       + description  = "Cache assets hard, never cache the API"
@@ -1259,6 +1364,13 @@ Terraform planned the following actions, but then encountered a problem:
       + time_remaining = (known after apply)
       + value          = "on"
       + zone_id        = "cf111111111111111111111111111111"
+    }
+
+  # module.eks.aws_ebs_encryption_by_default.this[0] will be created
+  + resource "aws_ebs_encryption_by_default" "this" {
+      + enabled = true
+      + id      = (known after apply)
+      + region  = "eu-central-1"
     }
 
   # module.gitops.helm_release.argocd will be created
@@ -2140,273 +2252,337 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.aws_security_group.endpoints[0] will be created
-  + resource "aws_security_group" "endpoints" {
+  # module.rds.data.aws_iam_policy_document.connect will be read during apply
+  # (config refers to values not yet known)
+ <= data "aws_iam_policy_document" "connect" {
+      + id            = (known after apply)
+      + json          = (known after apply)
+      + minified_json = (known after apply)
+
+      + statement {
+          + actions   = [
+              + "rds-db:connect",
+            ]
+          + resources = [
+              + (known after apply),
+            ]
+          + sid       = "ConnectAsApplicationUserOnly"
+        }
+    }
+
+  # module.rds.aws_db_instance.this will be created
+  + resource "aws_db_instance" "this" {
+      + address                               = (known after apply)
+      + allocated_storage                     = 100
+      + apply_immediately                     = false
+      + arn                                   = (known after apply)
+      + auto_minor_version_upgrade            = true
+      + availability_zone                     = (known after apply)
+      + backup_retention_period               = 14
+      + backup_target                         = (known after apply)
+      + backup_window                         = "02:00-03:00"
+      + ca_cert_identifier                    = "rds-ca-rsa2048-g1"
+      + character_set_name                    = (known after apply)
+      + copy_tags_to_snapshot                 = true
+      + database_insights_mode                = (known after apply)
+      + db_name                               = "checkout"
+      + db_subnet_group_name                  = "zenith-main-checkout"
+      + dedicated_log_volume                  = false
+      + delete_automated_backups              = false
+      + deletion_protection                   = true
+      + domain_fqdn                           = (known after apply)
+      + enabled_cloudwatch_logs_exports       = [
+          + "postgresql",
+          + "upgrade",
+        ]
+      + endpoint                              = (known after apply)
+      + engine                                = "postgres"
+      + engine_lifecycle_support              = (known after apply)
+      + engine_version                        = "17.12"
+      + engine_version_actual                 = (known after apply)
+      + final_snapshot_identifier             = (known after apply)
+      + hosted_zone_id                        = (known after apply)
+      + iam_database_authentication_enabled   = true
+      + id                                    = (known after apply)
+      + identifier                            = "zenith-main-checkout"
+      + identifier_prefix                     = (known after apply)
+      + instance_class                        = "db.r6g.large"
+      + iops                                  = (known after apply)
+      + kms_key_id                            = (known after apply)
+      + latest_restorable_time                = (known after apply)
+      + license_model                         = (known after apply)
+      + listener_endpoint                     = (known after apply)
+      + maintenance_window                    = "sun:03:30-sun:04:30"
+      + manage_master_user_password           = true
+      + master_user_secret                    = (known after apply)
+      + master_user_secret_kms_key_id         = (known after apply)
+      + max_allocated_storage                 = 1000
+      + monitoring_interval                   = 60
+      + monitoring_role_arn                   = (known after apply)
+      + multi_az                              = true
+      + multi_tenant                          = (known after apply)
+      + nchar_character_set_name              = (known after apply)
+      + network_type                          = (known after apply)
+      + option_group_name                     = (known after apply)
+      + parameter_group_name                  = "zenith-main-checkout"
+      + password_wo                           = (write-only attribute)
+      + performance_insights_enabled          = true
+      + performance_insights_kms_key_id       = (known after apply)
+      + performance_insights_retention_period = 7
+      + port                                  = 5432
+      + publicly_accessible                   = false
+      + region                                = "eu-central-1"
+      + replica_mode                          = (known after apply)
+      + replicas                              = (known after apply)
+      + resource_id                           = (known after apply)
+      + skip_final_snapshot                   = false
+      + snapshot_identifier                   = (known after apply)
+      + status                                = (known after apply)
+      + storage_encrypted                     = true
+      + storage_throughput                    = (known after apply)
+      + storage_type                          = "gp3"
+      + tags                                  = {
+          + "Component" = "database"
+        }
+      + tags_all                              = {
+          + "Component"   = "database"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + timezone                              = (known after apply)
+      + upgrade_rollout_order                 = (known after apply)
+      + username                              = "checkout_admin"
+      + vpc_security_group_ids                = (known after apply)
+    }
+
+  # module.rds.aws_db_parameter_group.this will be created
+  + resource "aws_db_parameter_group" "this" {
+      + arn          = (known after apply)
+      + description  = "TLS required, slow queries logged, for zenith-main-checkout"
+      + family       = "postgres17"
+      + id           = (known after apply)
+      + name         = "zenith-main-checkout"
+      + name_prefix  = (known after apply)
+      + region       = "eu-central-1"
+      + skip_destroy = false
+      + tags         = {
+          + "Component" = "database"
+        }
+      + tags_all     = {
+          + "Component"   = "database"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+
+      + parameter {
+          + apply_method = "immediate"
+          + name         = "log_connections"
+          + value        = "1"
+        }
+      + parameter {
+          + apply_method = "immediate"
+          + name         = "log_min_duration_statement"
+          + value        = "1000"
+        }
+      + parameter {
+          + apply_method = "immediate"
+          + name         = "rds.force_ssl"
+          + value        = "1"
+        }
+    }
+
+  # module.rds.aws_db_subnet_group.this will be created
+  + resource "aws_db_subnet_group" "this" {
+      + arn                     = (known after apply)
+      + description             = "Isolated subnets for zenith-main-checkout; no NAT, no internet gateway"
+      + id                      = (known after apply)
+      + name                    = "zenith-main-checkout"
+      + name_prefix             = (known after apply)
+      + region                  = "eu-central-1"
+      + subnet_ids              = (known after apply)
+      + supported_network_types = (known after apply)
+      + tags                    = {
+          + "Component" = "database"
+        }
+      + tags_all                = {
+          + "Component"   = "database"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                  = (known after apply)
+    }
+
+  # module.rds.aws_iam_policy.connect will be created
+  + resource "aws_iam_policy" "connect" {
+      + arn              = (known after apply)
+      + attachment_count = (known after apply)
+      + description      = "rds-db:connect as checkout on zenith-main-checkout"
+      + id               = (known after apply)
+      + name             = "zenith-main-checkout-connect"
+      + name_prefix      = (known after apply)
+      + path             = "/"
+      + policy           = (known after apply)
+      + policy_id        = (known after apply)
+      + tags             = {
+          + "Component" = "database"
+        }
+      + tags_all         = {
+          + "Component"   = "database"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.rds.aws_iam_role.monitoring[0] will be created
+  + resource "aws_iam_role" "monitoring" {
+      + arn                   = (known after apply)
+      + assume_role_policy    = jsonencode(
+            {
+              + Statement = [
+                  + {
+                      + Action    = "sts:AssumeRole"
+                      + Condition = {
+                          + StringEquals = {
+                              + "aws:SourceAccount" = "843079023036"
+                            }
+                        }
+                      + Effect    = "Allow"
+                      + Principal = {
+                          + Service = "monitoring.rds.amazonaws.com"
+                        }
+                    },
+                ]
+              + Version   = "2012-10-17"
+            }
+        )
+      + create_date           = (known after apply)
+      + description           = "RDS enhanced monitoring for zenith-main-checkout"
+      + force_detach_policies = false
+      + id                    = (known after apply)
+      + managed_policy_arns   = (known after apply)
+      + max_session_duration  = 3600
+      + name                  = "zenith-main-checkout-monitoring"
+      + name_prefix           = (known after apply)
+      + path                  = "/"
+      + permissions_boundary  = (known after apply)
+      + tags                  = {
+          + "Component" = "database"
+        }
+      + tags_all              = {
+          + "Component"   = "database"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + unique_id             = (known after apply)
+
+      + inline_policy (known after apply)
+    }
+
+  # module.rds.aws_iam_role_policy_attachment.app_connect will be created
+  + resource "aws_iam_role_policy_attachment" "app_connect" {
+      + id         = (known after apply)
+      + policy_arn = (known after apply)
+      + role       = "zenith-main-assets-reader"
+    }
+
+  # module.rds.aws_iam_role_policy_attachment.monitoring[0] will be created
+  + resource "aws_iam_role_policy_attachment" "monitoring" {
+      + id         = (known after apply)
+      + policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
+      + role       = "zenith-main-checkout-monitoring"
+    }
+
+  # module.rds.aws_kms_alias.db will be created
+  + resource "aws_kms_alias" "db" {
+      + arn            = (known after apply)
+      + id             = (known after apply)
+      + name           = "alias/zenith-main-checkout-db"
+      + name_prefix    = (known after apply)
+      + region         = "eu-central-1"
+      + target_key_arn = (known after apply)
+      + target_key_id  = (known after apply)
+    }
+
+  # module.rds.aws_kms_key.db will be created
+  + resource "aws_kms_key" "db" {
+      + arn                                = (known after apply)
+      + bypass_policy_lockout_safety_check = false
+      + customer_master_key_spec           = "SYMMETRIC_DEFAULT"
+      + deletion_window_in_days            = 30
+      + description                        = "Encryption at rest for zenith-main-checkout"
+      + enable_key_rotation                = true
+      + id                                 = (known after apply)
+      + is_enabled                         = true
+      + key_id                             = (known after apply)
+      + key_usage                          = "ENCRYPT_DECRYPT"
+      + multi_region                       = (known after apply)
+      + policy                             = (known after apply)
+      + region                             = "eu-central-1"
+      + rotation_period_in_days            = 365
+      + tags                               = {
+          + "Component" = "database"
+        }
+      + tags_all                           = {
+          + "Component"   = "database"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+    }
+
+  # module.rds.aws_security_group.db will be created
+  + resource "aws_security_group" "db" {
       + arn                    = (known after apply)
-      + description            = "HTTPS from inside the VPC to interface endpoints"
+      + description            = "Postgres 17.12 for zenith-main-checkout"
       + egress                 = (known after apply)
       + id                     = (known after apply)
       + ingress                = (known after apply)
-      + name                   = "zenith-main-vpce"
+      + name                   = "zenith-main-checkout-db"
       + name_prefix            = (known after apply)
       + owner_id               = (known after apply)
       + region                 = "eu-central-1"
       + revoke_rules_on_delete = false
       + tags                   = {
-          + "Component" = "network"
-          + "Name"      = "zenith-main-vpce"
+          + "Component" = "database"
         }
       + tags_all               = {
-          + "Component"   = "network"
+          + "Component"   = "database"
           + "Environment" = "main"
           + "ManagedBy"   = "terraform"
-          + "Name"        = "zenith-main-vpce"
           + "Project"     = "zenith"
         }
       + vpc_id                 = (known after apply)
     }
 
-  # module.network.aws_vpc_endpoint.ecr["api"] will be created
-  + resource "aws_vpc_endpoint" "ecr" {
-      + arn                   = (known after apply)
-      + cidr_blocks           = (known after apply)
-      + dns_entry             = (known after apply)
-      + id                    = (known after apply)
-      + ip_address_type       = (known after apply)
-      + network_interface_ids = (known after apply)
-      + owner_id              = (known after apply)
-      + policy                = (known after apply)
-      + prefix_list_id        = (known after apply)
-      + private_dns_enabled   = true
-      + region                = "eu-central-1"
-      + requester_managed     = (known after apply)
-      + route_table_ids       = (known after apply)
-      + security_group_ids    = (known after apply)
-      + service_name          = "com.amazonaws.eu-central-1.ecr.api"
-      + service_region        = (known after apply)
-      + state                 = (known after apply)
-      + subnet_ids            = (known after apply)
-      + tags                  = {
-          + "Component" = "network"
-          + "Name"      = "zenith-main-ecr-api"
+  # module.rds.aws_vpc_security_group_ingress_rule.postgres["cluster_nodes"] will be created
+  + resource "aws_vpc_security_group_ingress_rule" "postgres" {
+      + arn                          = (known after apply)
+      + description                  = "Postgres from cluster_nodes"
+      + from_port                    = 5432
+      + id                           = (known after apply)
+      + ip_protocol                  = "tcp"
+      + referenced_security_group_id = (known after apply)
+      + region                       = "eu-central-1"
+      + security_group_id            = (known after apply)
+      + security_group_rule_id       = (known after apply)
+      + tags                         = {
+          + "Component" = "database"
         }
-      + tags_all              = {
-          + "Component"   = "network"
-          + "Environment" = "main"
-          + "ManagedBy"   = "terraform"
-          + "Name"        = "zenith-main-ecr-api"
-          + "Project"     = "zenith"
-        }
-      + vpc_endpoint_type     = "Interface"
-      + vpc_id                = (known after apply)
-
-      + dns_options (known after apply)
-
-      + subnet_configuration (known after apply)
-    }
-
-  # module.network.aws_vpc_endpoint.ecr["dkr"] will be created
-  + resource "aws_vpc_endpoint" "ecr" {
-      + arn                   = (known after apply)
-      + cidr_blocks           = (known after apply)
-      + dns_entry             = (known after apply)
-      + id                    = (known after apply)
-      + ip_address_type       = (known after apply)
-      + network_interface_ids = (known after apply)
-      + owner_id              = (known after apply)
-      + policy                = (known after apply)
-      + prefix_list_id        = (known after apply)
-      + private_dns_enabled   = true
-      + region                = "eu-central-1"
-      + requester_managed     = (known after apply)
-      + route_table_ids       = (known after apply)
-      + security_group_ids    = (known after apply)
-      + service_name          = "com.amazonaws.eu-central-1.ecr.dkr"
-      + service_region        = (known after apply)
-      + state                 = (known after apply)
-      + subnet_ids            = (known after apply)
-      + tags                  = {
-          + "Component" = "network"
-          + "Name"      = "zenith-main-ecr-dkr"
-        }
-      + tags_all              = {
-          + "Component"   = "network"
-          + "Environment" = "main"
-          + "ManagedBy"   = "terraform"
-          + "Name"        = "zenith-main-ecr-dkr"
-          + "Project"     = "zenith"
-        }
-      + vpc_endpoint_type     = "Interface"
-      + vpc_id                = (known after apply)
-
-      + dns_options (known after apply)
-
-      + subnet_configuration (known after apply)
-    }
-
-  # module.network.aws_vpc_endpoint.s3 will be created
-  + resource "aws_vpc_endpoint" "s3" {
-      + arn                   = (known after apply)
-      + cidr_blocks           = (known after apply)
-      + dns_entry             = (known after apply)
-      + id                    = (known after apply)
-      + ip_address_type       = (known after apply)
-      + network_interface_ids = (known after apply)
-      + owner_id              = (known after apply)
-      + policy                = (known after apply)
-      + prefix_list_id        = (known after apply)
-      + private_dns_enabled   = (known after apply)
-      + region                = "eu-central-1"
-      + requester_managed     = (known after apply)
-      + route_table_ids       = (known after apply)
-      + security_group_ids    = (known after apply)
-      + service_name          = "com.amazonaws.eu-central-1.s3"
-      + service_region        = (known after apply)
-      + state                 = (known after apply)
-      + subnet_ids            = (known after apply)
-      + tags                  = {
-          + "Component" = "network"
-          + "Name"      = "zenith-main-s3"
-        }
-      + tags_all              = {
-          + "Component"   = "network"
-          + "Environment" = "main"
-          + "ManagedBy"   = "terraform"
-          + "Name"        = "zenith-main-s3"
-          + "Project"     = "zenith"
-        }
-      + vpc_endpoint_type     = "Gateway"
-      + vpc_id                = (known after apply)
-
-      + dns_options (known after apply)
-
-      + subnet_configuration (known after apply)
-    }
-
-  # module.network.aws_vpc_security_group_ingress_rule.endpoints_https[0] will be created
-  + resource "aws_vpc_security_group_ingress_rule" "endpoints_https" {
-      + arn                    = (known after apply)
-      + cidr_ipv4              = "10.20.0.0/16"
-      + description            = "HTTPS from the VPC"
-      + from_port              = 443
-      + id                     = (known after apply)
-      + ip_protocol            = "tcp"
-      + region                 = "eu-central-1"
-      + security_group_id      = (known after apply)
-      + security_group_rule_id = (known after apply)
-      + tags_all               = {
+      + tags_all                     = {
+          + "Component"   = "database"
           + "Environment" = "main"
           + "ManagedBy"   = "terraform"
           + "Project"     = "zenith"
         }
-      + to_port                = 443
+      + to_port                      = 5432
     }
 
-  # module.registry.aws_ecr_lifecycle_policy.this will be created
-  + resource "aws_ecr_lifecycle_policy" "this" {
-      + id          = (known after apply)
-      + policy      = jsonencode(
-            {
-              + rules = [
-                  + {
-                      + action       = {
-                          + type = "expire"
-                        }
-                      + description  = "Release-tagged images: bounded, but never by the build rule"
-                      + rulePriority = 1
-                      + selection    = {
-                          + countNumber   = 500
-                          + countType     = "imageCountMoreThan"
-                          + tagPrefixList = [
-                              + "v",
-                            ]
-                          + tagStatus     = "tagged"
-                        }
-                    },
-                  + {
-                      + action       = {
-                          + type = "expire"
-                        }
-                      + description  = "Expire untagged images"
-                      + rulePriority = 2
-                      + selection    = {
-                          + countNumber = 7
-                          + countType   = "sinceImagePushed"
-                          + countUnit   = "days"
-                          + tagStatus   = "untagged"
-                        }
-                    },
-                  + {
-                      + action       = {
-                          + type = "expire"
-                        }
-                      + description  = "Keep the most recent build-tagged images, expire the rest"
-                      + rulePriority = 3
-                      + selection    = {
-                          + countNumber   = 100
-                          + countType     = "imageCountMoreThan"
-                          + tagPrefixList = [
-                              + "sha-",
-                            ]
-                          + tagStatus     = "tagged"
-                        }
-                    },
-                ]
-            }
-        )
-      + region      = "eu-central-1"
-      + registry_id = (known after apply)
-      + repository  = "zenith/checkout"
-    }
-
-  # module.registry.aws_ecr_registry_scanning_configuration.this[0] will be created
-  + resource "aws_ecr_registry_scanning_configuration" "this" {
-      + id          = (known after apply)
-      + region      = "eu-central-1"
-      + registry_id = (known after apply)
-      + scan_type   = "ENHANCED"
-
-      + rule {
-          + scan_frequency = "CONTINUOUS_SCAN"
-
-          + repository_filter {
-              + filter      = "*"
-              + filter_type = "WILDCARD"
-            }
-        }
-    }
-
-  # module.registry.aws_ecr_repository.this will be created
-  + resource "aws_ecr_repository" "this" {
-      + arn                  = (known after apply)
-      + force_delete         = false
-      + id                   = (known after apply)
-      + image_tag_mutability = "IMMUTABLE"
-      + name                 = "zenith/checkout"
-      + region               = "eu-central-1"
-      + registry_id          = (known after apply)
-      + repository_url       = (known after apply)
-      + tags                 = {
-          + "Component" = "registry"
-        }
-      + tags_all             = {
-          + "Component"   = "registry"
-          + "Environment" = "main"
-          + "ManagedBy"   = "terraform"
-          + "Project"     = "zenith"
-        }
-
-      + encryption_configuration {
-          + encryption_type = "AES256"
-          + kms_key         = (known after apply)
-        }
-
-      + image_scanning_configuration {
-          + scan_on_push = true
-        }
-    }
-
-  # module.secrets.data.aws_iam_policy_document.operator will be read during apply
+  # module.secret.data.aws_iam_policy_document.operator will be read during apply
   # (config refers to values not yet known)
  <= data "aws_iam_policy_document" "operator" {
       + id            = (known after apply)
@@ -2445,7 +2621,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.secrets.data.aws_iam_policy_document.operator_trust will be read during apply
+  # module.secret.data.aws_iam_policy_document.operator_trust will be read during apply
   # (config refers to values not yet known)
  <= data "aws_iam_policy_document" "operator_trust" {
       + id            = (known after apply)
@@ -2483,7 +2659,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.secrets.aws_iam_role.operator will be created
+  # module.secret.aws_iam_role.operator will be created
   + resource "aws_iam_role" "operator" {
       + arn                   = (known after apply)
       + assume_role_policy    = (known after apply)
@@ -2511,7 +2687,7 @@ Terraform planned the following actions, but then encountered a problem:
       + inline_policy (known after apply)
     }
 
-  # module.secrets.aws_iam_role_policy.operator will be created
+  # module.secret.aws_iam_role_policy.operator will be created
   + resource "aws_iam_role_policy" "operator" {
       + id          = (known after apply)
       + name        = "read-platform-secrets"
@@ -2520,7 +2696,7 @@ Terraform planned the following actions, but then encountered a problem:
       + role        = (known after apply)
     }
 
-  # module.secrets.aws_kms_alias.secrets will be created
+  # module.secret.aws_kms_alias.secrets will be created
   + resource "aws_kms_alias" "secrets" {
       + arn            = (known after apply)
       + id             = (known after apply)
@@ -2531,7 +2707,7 @@ Terraform planned the following actions, but then encountered a problem:
       + target_key_id  = (known after apply)
     }
 
-  # module.secrets.aws_kms_key.secrets will be created
+  # module.secret.aws_kms_key.secrets will be created
   + resource "aws_kms_key" "secrets" {
       + arn                                = (known after apply)
       + bypass_policy_lockout_safety_check = false
@@ -2558,7 +2734,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.secrets.aws_secretsmanager_secret.this["checkout"] will be created
+  # module.secret.aws_secretsmanager_secret.this["checkout"] will be created
   + resource "aws_secretsmanager_secret" "this" {
       + arn                            = (known after apply)
       + description                    = "Managed container; value written out of band, never by Terraform"
@@ -2581,7 +2757,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.secrets.aws_secretsmanager_secret.this["cloudflare"] will be created
+  # module.secret.aws_secretsmanager_secret.this["cloudflare"] will be created
   + resource "aws_secretsmanager_secret" "this" {
       + arn                            = (known after apply)
       + description                    = "Managed container; value written out of band, never by Terraform"
@@ -2604,7 +2780,169 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.data.aws_caller_identity.current[0] will be read during apply
+  # module.vpc.aws_security_group.endpoints[0] will be created
+  + resource "aws_security_group" "endpoints" {
+      + arn                    = (known after apply)
+      + description            = "HTTPS from inside the VPC to interface endpoints"
+      + egress                 = (known after apply)
+      + id                     = (known after apply)
+      + ingress                = (known after apply)
+      + name                   = "zenith-main-vpce"
+      + name_prefix            = (known after apply)
+      + owner_id               = (known after apply)
+      + region                 = "eu-central-1"
+      + revoke_rules_on_delete = false
+      + tags                   = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-vpce"
+        }
+      + tags_all               = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-vpce"
+          + "Project"     = "zenith"
+        }
+      + vpc_id                 = (known after apply)
+    }
+
+  # module.vpc.aws_vpc_endpoint.ecr["api"] will be created
+  + resource "aws_vpc_endpoint" "ecr" {
+      + arn                   = (known after apply)
+      + cidr_blocks           = (known after apply)
+      + dns_entry             = (known after apply)
+      + id                    = (known after apply)
+      + ip_address_type       = (known after apply)
+      + network_interface_ids = (known after apply)
+      + owner_id              = (known after apply)
+      + policy                = (known after apply)
+      + prefix_list_id        = (known after apply)
+      + private_dns_enabled   = true
+      + region                = "eu-central-1"
+      + requester_managed     = (known after apply)
+      + route_table_ids       = (known after apply)
+      + security_group_ids    = (known after apply)
+      + service_name          = "com.amazonaws.eu-central-1.ecr.api"
+      + service_region        = (known after apply)
+      + state                 = (known after apply)
+      + subnet_ids            = (known after apply)
+      + tags                  = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-ecr-api"
+        }
+      + tags_all              = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-ecr-api"
+          + "Project"     = "zenith"
+        }
+      + vpc_endpoint_type     = "Interface"
+      + vpc_id                = (known after apply)
+
+      + dns_options (known after apply)
+
+      + subnet_configuration (known after apply)
+    }
+
+  # module.vpc.aws_vpc_endpoint.ecr["dkr"] will be created
+  + resource "aws_vpc_endpoint" "ecr" {
+      + arn                   = (known after apply)
+      + cidr_blocks           = (known after apply)
+      + dns_entry             = (known after apply)
+      + id                    = (known after apply)
+      + ip_address_type       = (known after apply)
+      + network_interface_ids = (known after apply)
+      + owner_id              = (known after apply)
+      + policy                = (known after apply)
+      + prefix_list_id        = (known after apply)
+      + private_dns_enabled   = true
+      + region                = "eu-central-1"
+      + requester_managed     = (known after apply)
+      + route_table_ids       = (known after apply)
+      + security_group_ids    = (known after apply)
+      + service_name          = "com.amazonaws.eu-central-1.ecr.dkr"
+      + service_region        = (known after apply)
+      + state                 = (known after apply)
+      + subnet_ids            = (known after apply)
+      + tags                  = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-ecr-dkr"
+        }
+      + tags_all              = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-ecr-dkr"
+          + "Project"     = "zenith"
+        }
+      + vpc_endpoint_type     = "Interface"
+      + vpc_id                = (known after apply)
+
+      + dns_options (known after apply)
+
+      + subnet_configuration (known after apply)
+    }
+
+  # module.vpc.aws_vpc_endpoint.s3 will be created
+  + resource "aws_vpc_endpoint" "s3" {
+      + arn                   = (known after apply)
+      + cidr_blocks           = (known after apply)
+      + dns_entry             = (known after apply)
+      + id                    = (known after apply)
+      + ip_address_type       = (known after apply)
+      + network_interface_ids = (known after apply)
+      + owner_id              = (known after apply)
+      + policy                = (known after apply)
+      + prefix_list_id        = (known after apply)
+      + private_dns_enabled   = (known after apply)
+      + region                = "eu-central-1"
+      + requester_managed     = (known after apply)
+      + route_table_ids       = (known after apply)
+      + security_group_ids    = (known after apply)
+      + service_name          = "com.amazonaws.eu-central-1.s3"
+      + service_region        = (known after apply)
+      + state                 = (known after apply)
+      + subnet_ids            = (known after apply)
+      + tags                  = {
+          + "Component" = "network"
+          + "Name"      = "zenith-main-s3"
+        }
+      + tags_all              = {
+          + "Component"   = "network"
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Name"        = "zenith-main-s3"
+          + "Project"     = "zenith"
+        }
+      + vpc_endpoint_type     = "Gateway"
+      + vpc_id                = (known after apply)
+
+      + dns_options (known after apply)
+
+      + subnet_configuration (known after apply)
+    }
+
+  # module.vpc.aws_vpc_security_group_ingress_rule.endpoints_https[0] will be created
+  + resource "aws_vpc_security_group_ingress_rule" "endpoints_https" {
+      + arn                    = (known after apply)
+      + cidr_ipv4              = "10.20.0.0/16"
+      + description            = "HTTPS from the VPC"
+      + from_port              = 443
+      + id                     = (known after apply)
+      + ip_protocol            = "tcp"
+      + region                 = "eu-central-1"
+      + security_group_id      = (known after apply)
+      + security_group_rule_id = (known after apply)
+      + tags_all               = {
+          + "Environment" = "main"
+          + "ManagedBy"   = "terraform"
+          + "Project"     = "zenith"
+        }
+      + to_port                = 443
+    }
+
+  # module.eks.module.eks.data.aws_caller_identity.current[0] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_caller_identity" "current" {
       + account_id = (known after apply)
@@ -2613,7 +2951,7 @@ Terraform planned the following actions, but then encountered a problem:
       + user_id    = (known after apply)
     }
 
-  # module.cluster.module.eks.data.aws_eks_addon_version.this["coredns"] will be read during apply
+  # module.eks.module.eks.data.aws_eks_addon_version.this["coredns"] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_eks_addon_version" "this" {
       + addon_name         = "coredns"
@@ -2624,7 +2962,7 @@ Terraform planned the following actions, but then encountered a problem:
       + version            = (known after apply)
     }
 
-  # module.cluster.module.eks.data.aws_eks_addon_version.this["kube-proxy"] will be read during apply
+  # module.eks.module.eks.data.aws_eks_addon_version.this["kube-proxy"] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_eks_addon_version" "this" {
       + addon_name         = "kube-proxy"
@@ -2635,7 +2973,7 @@ Terraform planned the following actions, but then encountered a problem:
       + version            = (known after apply)
     }
 
-  # module.cluster.module.eks.data.aws_eks_addon_version.this["vpc-cni"] will be read during apply
+  # module.eks.module.eks.data.aws_eks_addon_version.this["vpc-cni"] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_eks_addon_version" "this" {
       + addon_name         = "vpc-cni"
@@ -2646,7 +2984,7 @@ Terraform planned the following actions, but then encountered a problem:
       + version            = (known after apply)
     }
 
-  # module.cluster.module.eks.data.aws_iam_policy_document.assume_role_policy[0] will be read during apply
+  # module.eks.module.eks.data.aws_iam_policy_document.assume_role_policy[0] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_iam_policy_document" "assume_role_policy" {
       + id            = (known after apply)
@@ -2669,7 +3007,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.data.aws_iam_policy_document.custom[0] will be read during apply
+  # module.eks.module.eks.data.aws_iam_policy_document.custom[0] will be read during apply
   # (config refers to values not yet known)
  <= data "aws_iam_policy_document" "custom" {
       + id            = (known after apply)
@@ -2809,7 +3147,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.data.aws_iam_policy_document.node_assume_role_policy[0] will be read during apply
+  # module.eks.module.eks.data.aws_iam_policy_document.node_assume_role_policy[0] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_iam_policy_document" "node_assume_role_policy" {
       + id            = (known after apply)
@@ -2832,7 +3170,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.data.aws_iam_session_context.current[0] will be read during apply
+  # module.eks.module.eks.data.aws_iam_session_context.current[0] will be read during apply
   # (config refers to values not yet known)
  <= data "aws_iam_session_context" "current" {
       + arn          = (known after apply)
@@ -2843,7 +3181,7 @@ Terraform planned the following actions, but then encountered a problem:
       + session_name = (known after apply)
     }
 
-  # module.cluster.module.eks.data.aws_partition.current[0] will be read during apply
+  # module.eks.module.eks.data.aws_partition.current[0] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_partition" "current" {
       + dns_suffix         = (known after apply)
@@ -2852,7 +3190,7 @@ Terraform planned the following actions, but then encountered a problem:
       + reverse_dns_prefix = (known after apply)
     }
 
-  # module.cluster.module.eks.data.tls_certificate.this[0] will be read during apply
+  # module.eks.module.eks.data.tls_certificate.this[0] will be read during apply
   # (config refers to values not yet known)
  <= data "tls_certificate" "this" {
       + certificates = (known after apply)
@@ -2860,7 +3198,7 @@ Terraform planned the following actions, but then encountered a problem:
       + url          = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_cloudwatch_log_group.this[0] will be created
+  # module.eks.module.eks.aws_cloudwatch_log_group.this[0] will be created
   + resource "aws_cloudwatch_log_group" "this" {
       + arn                         = (known after apply)
       + deletion_protection_enabled = (known after apply)
@@ -2884,7 +3222,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.aws_ec2_tag.cluster_primary_security_group["Component"] will be created
+  # module.eks.module.eks.aws_ec2_tag.cluster_primary_security_group["Component"] will be created
   + resource "aws_ec2_tag" "cluster_primary_security_group" {
       + id          = (known after apply)
       + key         = "Component"
@@ -2893,7 +3231,7 @@ Terraform planned the following actions, but then encountered a problem:
       + value       = "cluster"
     }
 
-  # module.cluster.module.eks.aws_eks_access_entry.this["admin-0"] will be created
+  # module.eks.module.eks.aws_eks_access_entry.this["admin-0"] will be created
   + resource "aws_eks_access_entry" "this" {
       + access_entry_arn  = (known after apply)
       + cluster_name      = (known after apply)
@@ -2916,7 +3254,7 @@ Terraform planned the following actions, but then encountered a problem:
       + user_name         = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_eks_access_entry.this["admin-1"] will be created
+  # module.eks.module.eks.aws_eks_access_entry.this["admin-1"] will be created
   + resource "aws_eks_access_entry" "this" {
       + access_entry_arn  = (known after apply)
       + cluster_name      = (known after apply)
@@ -2939,7 +3277,7 @@ Terraform planned the following actions, but then encountered a problem:
       + user_name         = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_eks_access_policy_association.this["admin-0_admin"] will be created
+  # module.eks.module.eks.aws_eks_access_policy_association.this["admin-0_admin"] will be created
   + resource "aws_eks_access_policy_association" "this" {
       + associated_at = (known after apply)
       + cluster_name  = (known after apply)
@@ -2954,7 +3292,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.aws_eks_access_policy_association.this["admin-1_admin"] will be created
+  # module.eks.module.eks.aws_eks_access_policy_association.this["admin-1_admin"] will be created
   + resource "aws_eks_access_policy_association" "this" {
       + associated_at = (known after apply)
       + cluster_name  = (known after apply)
@@ -2969,7 +3307,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.aws_eks_addon.before_compute["vpc-cni"] will be created
+  # module.eks.module.eks.aws_eks_addon.before_compute["vpc-cni"] will be created
   + resource "aws_eks_addon" "before_compute" {
       + addon_name                  = "vpc-cni"
       + addon_version               = (known after apply)
@@ -2998,7 +3336,7 @@ Terraform planned the following actions, but then encountered a problem:
       + timeouts {}
     }
 
-  # module.cluster.module.eks.aws_eks_cluster.this[0] will be created
+  # module.eks.module.eks.aws_eks_cluster.this[0] will be created
   + resource "aws_eks_cluster" "this" {
       + arn                           = (known after apply)
       + bootstrap_self_managed_addons = false
@@ -3092,7 +3430,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.aws_iam_openid_connect_provider.oidc_provider[0] will be created
+  # module.eks.module.eks.aws_iam_openid_connect_provider.oidc_provider[0] will be created
   + resource "aws_iam_openid_connect_provider" "oidc_provider" {
       + arn             = (known after apply)
       + client_id_list  = [
@@ -3114,7 +3452,7 @@ Terraform planned the following actions, but then encountered a problem:
       + url             = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_policy.cluster_encryption[0] will be created
+  # module.eks.module.eks.aws_iam_policy.cluster_encryption[0] will be created
   + resource "aws_iam_policy" "cluster_encryption" {
       + arn              = (known after apply)
       + attachment_count = (known after apply)
@@ -3136,7 +3474,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.aws_iam_policy.custom[0] will be created
+  # module.eks.module.eks.aws_iam_policy.custom[0] will be created
   + resource "aws_iam_policy" "custom" {
       + arn              = (known after apply)
       + attachment_count = (known after apply)
@@ -3157,7 +3495,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.aws_iam_role.eks_auto[0] will be created
+  # module.eks.module.eks.aws_iam_role.eks_auto[0] will be created
   + resource "aws_iam_role" "eks_auto" {
       + arn                   = (known after apply)
       + assume_role_policy    = (known after apply)
@@ -3184,7 +3522,7 @@ Terraform planned the following actions, but then encountered a problem:
       + inline_policy (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role.this[0] will be created
+  # module.eks.module.eks.aws_iam_role.this[0] will be created
   + resource "aws_iam_role" "this" {
       + arn                   = (known after apply)
       + assume_role_policy    = (known after apply)
@@ -3211,70 +3549,70 @@ Terraform planned the following actions, but then encountered a problem:
       + inline_policy (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.cluster_encryption[0] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.cluster_encryption[0] will be created
   + resource "aws_iam_role_policy_attachment" "cluster_encryption" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.custom[0] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.custom[0] will be created
   + resource "aws_iam_role_policy_attachment" "custom" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.eks_auto["AmazonEC2ContainerRegistryPullOnly"] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.eks_auto["AmazonEC2ContainerRegistryPullOnly"] will be created
   + resource "aws_iam_role_policy_attachment" "eks_auto" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.eks_auto["AmazonEKSWorkerNodeMinimalPolicy"] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.eks_auto["AmazonEKSWorkerNodeMinimalPolicy"] will be created
   + resource "aws_iam_role_policy_attachment" "eks_auto" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSBlockStoragePolicy"] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSBlockStoragePolicy"] will be created
   + resource "aws_iam_role_policy_attachment" "this" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSClusterPolicy"] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSClusterPolicy"] will be created
   + resource "aws_iam_role_policy_attachment" "this" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSComputePolicy"] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSComputePolicy"] will be created
   + resource "aws_iam_role_policy_attachment" "this" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSLoadBalancingPolicy"] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSLoadBalancingPolicy"] will be created
   + resource "aws_iam_role_policy_attachment" "this" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSNetworkingPolicy"] will be created
+  # module.eks.module.eks.aws_iam_role_policy_attachment.this["AmazonEKSNetworkingPolicy"] will be created
   + resource "aws_iam_role_policy_attachment" "this" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_security_group.cluster[0] will be created
+  # module.eks.module.eks.aws_security_group.cluster[0] will be created
   + resource "aws_security_group" "cluster" {
       + arn                    = (known after apply)
       + description            = "EKS cluster security group"
@@ -3300,7 +3638,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                 = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_security_group.node[0] will be created
+  # module.eks.module.eks.aws_security_group.node[0] will be created
   + resource "aws_security_group" "node" {
       + arn                    = (known after apply)
       + description            = "EKS node shared security group"
@@ -3328,7 +3666,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                 = (known after apply)
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.cluster["ingress_nodes_443"] will be created
+  # module.eks.module.eks.aws_security_group_rule.cluster["ingress_nodes_443"] will be created
   + resource "aws_security_group_rule" "cluster" {
       + description              = "Node groups to cluster API"
       + from_port                = 443
@@ -3343,7 +3681,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["egress_all"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["egress_all"] will be created
   + resource "aws_security_group_rule" "node" {
       + cidr_blocks              = [
           + "0.0.0.0/0",
@@ -3361,7 +3699,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "egress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_10251_webhook"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_cluster_10251_webhook"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Cluster API to node 10251/tcp webhook"
       + from_port                = 10251
@@ -3376,7 +3714,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_443"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_cluster_443"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Cluster API to node groups"
       + from_port                = 443
@@ -3391,7 +3729,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_4443_webhook"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_cluster_4443_webhook"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Cluster API to node 4443/tcp webhook"
       + from_port                = 4443
@@ -3406,7 +3744,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_6443_webhook"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_cluster_6443_webhook"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Cluster API to node 6443/tcp webhook"
       + from_port                = 6443
@@ -3421,7 +3759,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_8443_webhook"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_cluster_8443_webhook"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Cluster API to node 8443/tcp webhook"
       + from_port                = 8443
@@ -3436,7 +3774,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_9443_webhook"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_cluster_9443_webhook"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Cluster API to node 9443/tcp webhook"
       + from_port                = 9443
@@ -3451,7 +3789,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_cluster_kubelet"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_cluster_kubelet"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Cluster API to node kubelets"
       + from_port                = 10250
@@ -3466,7 +3804,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_nodes_ephemeral"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_nodes_ephemeral"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Node to node ingress on ephemeral ports"
       + from_port                = 1025
@@ -3481,7 +3819,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_self_coredns_tcp"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_self_coredns_tcp"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Node to node CoreDNS"
       + from_port                = 53
@@ -3496,7 +3834,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.aws_security_group_rule.node["ingress_self_coredns_udp"] will be created
+  # module.eks.module.eks.aws_security_group_rule.node["ingress_self_coredns_udp"] will be created
   + resource "aws_security_group_rule" "node" {
       + description              = "Node to node CoreDNS UDP"
       + from_port                = 53
@@ -3511,7 +3849,7 @@ Terraform planned the following actions, but then encountered a problem:
       + type                     = "ingress"
     }
 
-  # module.cluster.module.eks.time_sleep.this[0] will be created
+  # module.eks.module.eks.time_sleep.this[0] will be created
   + resource "time_sleep" "this" {
       + create_duration = "30s"
       + id              = (known after apply)
@@ -3524,7 +3862,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.data.aws_iam_policy_document.vpc_flow_log_cloudwatch[0] will be read during apply
+  # module.vpc.module.vpc.data.aws_iam_policy_document.vpc_flow_log_cloudwatch[0] will be read during apply
   # (config refers to values not yet known)
  <= data "aws_iam_policy_document" "vpc_flow_log_cloudwatch" {
       + id            = (known after apply)
@@ -3555,7 +3893,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_cloudwatch_log_group.flow_log[0] will be created
+  # module.vpc.module.vpc.aws_cloudwatch_log_group.flow_log[0] will be created
   + resource "aws_cloudwatch_log_group" "flow_log" {
       + arn                         = (known after apply)
       + deletion_protection_enabled = (known after apply)
@@ -3577,7 +3915,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_default_network_acl.this[0] will be created
+  # module.vpc.module.vpc.aws_default_network_acl.this[0] will be created
   + resource "aws_default_network_acl" "this" {
       + arn                    = (known after apply)
       + default_network_acl_id = (known after apply)
@@ -3636,7 +3974,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_default_route_table.default[0] will be created
+  # module.vpc.module.vpc.aws_default_route_table.default[0] will be created
   + resource "aws_default_route_table" "default" {
       + arn                    = (known after apply)
       + default_route_table_id = (known after apply)
@@ -3663,7 +4001,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_default_security_group.this[0] will be created
+  # module.vpc.module.vpc.aws_default_security_group.this[0] will be created
   + resource "aws_default_security_group" "this" {
       + arn                    = (known after apply)
       + description            = (known after apply)
@@ -3689,7 +4027,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                 = (known after apply)
     }
 
-  # module.network.module.vpc.aws_eip.nat[0] will be created
+  # module.vpc.module.vpc.aws_eip.nat[0] will be created
   + resource "aws_eip" "nat" {
       + allocation_id        = (known after apply)
       + arn                  = (known after apply)
@@ -3722,7 +4060,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_eip.nat[1] will be created
+  # module.vpc.module.vpc.aws_eip.nat[1] will be created
   + resource "aws_eip" "nat" {
       + allocation_id        = (known after apply)
       + arn                  = (known after apply)
@@ -3755,7 +4093,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_eip.nat[2] will be created
+  # module.vpc.module.vpc.aws_eip.nat[2] will be created
   + resource "aws_eip" "nat" {
       + allocation_id        = (known after apply)
       + arn                  = (known after apply)
@@ -3788,7 +4126,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_flow_log.this[0] will be created
+  # module.vpc.module.vpc.aws_flow_log.this[0] will be created
   + resource "aws_flow_log" "this" {
       + arn                      = (known after apply)
       + iam_role_arn             = (known after apply)
@@ -3811,7 +4149,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                   = (known after apply)
     }
 
-  # module.network.module.vpc.aws_iam_policy.vpc_flow_log_cloudwatch[0] will be created
+  # module.vpc.module.vpc.aws_iam_policy.vpc_flow_log_cloudwatch[0] will be created
   + resource "aws_iam_policy" "vpc_flow_log_cloudwatch" {
       + arn              = (known after apply)
       + attachment_count = (known after apply)
@@ -3832,7 +4170,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_iam_role.vpc_flow_log_cloudwatch[0] will be created
+  # module.vpc.module.vpc.aws_iam_role.vpc_flow_log_cloudwatch[0] will be created
   + resource "aws_iam_role" "vpc_flow_log_cloudwatch" {
       + arn                   = (known after apply)
       + assume_role_policy    = jsonencode(
@@ -3872,14 +4210,14 @@ Terraform planned the following actions, but then encountered a problem:
       + inline_policy (known after apply)
     }
 
-  # module.network.module.vpc.aws_iam_role_policy_attachment.vpc_flow_log_cloudwatch[0] will be created
+  # module.vpc.module.vpc.aws_iam_role_policy_attachment.vpc_flow_log_cloudwatch[0] will be created
   + resource "aws_iam_role_policy_attachment" "vpc_flow_log_cloudwatch" {
       + id         = (known after apply)
       + policy_arn = (known after apply)
       + role       = (known after apply)
     }
 
-  # module.network.module.vpc.aws_internet_gateway.this[0] will be created
+  # module.vpc.module.vpc.aws_internet_gateway.this[0] will be created
   + resource "aws_internet_gateway" "this" {
       + arn      = (known after apply)
       + id       = (known after apply)
@@ -3899,7 +4237,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id   = (known after apply)
     }
 
-  # module.network.module.vpc.aws_nat_gateway.this[0] will be created
+  # module.vpc.module.vpc.aws_nat_gateway.this[0] will be created
   + resource "aws_nat_gateway" "this" {
       + allocation_id                      = (known after apply)
       + association_id                     = (known after apply)
@@ -3933,7 +4271,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                             = (known after apply)
     }
 
-  # module.network.module.vpc.aws_nat_gateway.this[1] will be created
+  # module.vpc.module.vpc.aws_nat_gateway.this[1] will be created
   + resource "aws_nat_gateway" "this" {
       + allocation_id                      = (known after apply)
       + association_id                     = (known after apply)
@@ -3967,7 +4305,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                             = (known after apply)
     }
 
-  # module.network.module.vpc.aws_nat_gateway.this[2] will be created
+  # module.vpc.module.vpc.aws_nat_gateway.this[2] will be created
   + resource "aws_nat_gateway" "this" {
       + allocation_id                      = (known after apply)
       + association_id                     = (known after apply)
@@ -4001,7 +4339,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                             = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route.private_nat_gateway[0] will be created
+  # module.vpc.module.vpc.aws_route.private_nat_gateway[0] will be created
   + resource "aws_route" "private_nat_gateway" {
       + destination_cidr_block = "0.0.0.0/0"
       + id                     = (known after apply)
@@ -4020,7 +4358,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_route.private_nat_gateway[1] will be created
+  # module.vpc.module.vpc.aws_route.private_nat_gateway[1] will be created
   + resource "aws_route" "private_nat_gateway" {
       + destination_cidr_block = "0.0.0.0/0"
       + id                     = (known after apply)
@@ -4039,7 +4377,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_route.private_nat_gateway[2] will be created
+  # module.vpc.module.vpc.aws_route.private_nat_gateway[2] will be created
   + resource "aws_route" "private_nat_gateway" {
       + destination_cidr_block = "0.0.0.0/0"
       + id                     = (known after apply)
@@ -4058,7 +4396,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_route.public_internet_gateway[0] will be created
+  # module.vpc.module.vpc.aws_route.public_internet_gateway[0] will be created
   + resource "aws_route" "public_internet_gateway" {
       + destination_cidr_block = "0.0.0.0/0"
       + gateway_id             = (known after apply)
@@ -4077,7 +4415,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.network.module.vpc.aws_route_table.intra[0] will be created
+  # module.vpc.module.vpc.aws_route_table.intra[0] will be created
   + resource "aws_route_table" "intra" {
       + arn              = (known after apply)
       + id               = (known after apply)
@@ -4099,7 +4437,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id           = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table.private[0] will be created
+  # module.vpc.module.vpc.aws_route_table.private[0] will be created
   + resource "aws_route_table" "private" {
       + arn              = (known after apply)
       + id               = (known after apply)
@@ -4121,7 +4459,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id           = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table.private[1] will be created
+  # module.vpc.module.vpc.aws_route_table.private[1] will be created
   + resource "aws_route_table" "private" {
       + arn              = (known after apply)
       + id               = (known after apply)
@@ -4143,7 +4481,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id           = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table.private[2] will be created
+  # module.vpc.module.vpc.aws_route_table.private[2] will be created
   + resource "aws_route_table" "private" {
       + arn              = (known after apply)
       + id               = (known after apply)
@@ -4165,7 +4503,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id           = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table.public[0] will be created
+  # module.vpc.module.vpc.aws_route_table.public[0] will be created
   + resource "aws_route_table" "public" {
       + arn              = (known after apply)
       + id               = (known after apply)
@@ -4187,7 +4525,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id           = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.intra[0] will be created
+  # module.vpc.module.vpc.aws_route_table_association.intra[0] will be created
   + resource "aws_route_table_association" "intra" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4195,7 +4533,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.intra[1] will be created
+  # module.vpc.module.vpc.aws_route_table_association.intra[1] will be created
   + resource "aws_route_table_association" "intra" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4203,7 +4541,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.intra[2] will be created
+  # module.vpc.module.vpc.aws_route_table_association.intra[2] will be created
   + resource "aws_route_table_association" "intra" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4211,7 +4549,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.private[0] will be created
+  # module.vpc.module.vpc.aws_route_table_association.private[0] will be created
   + resource "aws_route_table_association" "private" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4219,7 +4557,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.private[1] will be created
+  # module.vpc.module.vpc.aws_route_table_association.private[1] will be created
   + resource "aws_route_table_association" "private" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4227,7 +4565,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.private[2] will be created
+  # module.vpc.module.vpc.aws_route_table_association.private[2] will be created
   + resource "aws_route_table_association" "private" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4235,7 +4573,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.public[0] will be created
+  # module.vpc.module.vpc.aws_route_table_association.public[0] will be created
   + resource "aws_route_table_association" "public" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4243,7 +4581,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.public[1] will be created
+  # module.vpc.module.vpc.aws_route_table_association.public[1] will be created
   + resource "aws_route_table_association" "public" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4251,7 +4589,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_route_table_association.public[2] will be created
+  # module.vpc.module.vpc.aws_route_table_association.public[2] will be created
   + resource "aws_route_table_association" "public" {
       + id             = (known after apply)
       + region         = "eu-central-1"
@@ -4259,7 +4597,7 @@ Terraform planned the following actions, but then encountered a problem:
       + subnet_id      = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.intra[0] will be created
+  # module.vpc.module.vpc.aws_subnet.intra[0] will be created
   + resource "aws_subnet" "intra" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4294,7 +4632,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.intra[1] will be created
+  # module.vpc.module.vpc.aws_subnet.intra[1] will be created
   + resource "aws_subnet" "intra" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4329,7 +4667,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.intra[2] will be created
+  # module.vpc.module.vpc.aws_subnet.intra[2] will be created
   + resource "aws_subnet" "intra" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4364,7 +4702,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.private[0] will be created
+  # module.vpc.module.vpc.aws_subnet.private[0] will be created
   + resource "aws_subnet" "private" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4401,7 +4739,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.private[1] will be created
+  # module.vpc.module.vpc.aws_subnet.private[1] will be created
   + resource "aws_subnet" "private" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4438,7 +4776,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.private[2] will be created
+  # module.vpc.module.vpc.aws_subnet.private[2] will be created
   + resource "aws_subnet" "private" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4475,7 +4813,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.public[0] will be created
+  # module.vpc.module.vpc.aws_subnet.public[0] will be created
   + resource "aws_subnet" "public" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4510,7 +4848,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.public[1] will be created
+  # module.vpc.module.vpc.aws_subnet.public[1] will be created
   + resource "aws_subnet" "public" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4545,7 +4883,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_subnet.public[2] will be created
+  # module.vpc.module.vpc.aws_subnet.public[2] will be created
   + resource "aws_subnet" "public" {
       + arn                                            = (known after apply)
       + assign_ipv6_address_on_creation                = false
@@ -4580,7 +4918,7 @@ Terraform planned the following actions, but then encountered a problem:
       + vpc_id                                         = (known after apply)
     }
 
-  # module.network.module.vpc.aws_vpc.this[0] will be created
+  # module.vpc.module.vpc.aws_vpc.this[0] will be created
   + resource "aws_vpc" "this" {
       + arn                                  = (known after apply)
       + cidr_block                           = "10.20.0.0/16"
@@ -4613,7 +4951,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.module.eks_managed_node_group["platform"].data.aws_iam_policy_document.assume_role_policy[0] will be read during apply
+  # module.eks.module.eks.module.eks_managed_node_group["platform"].data.aws_iam_policy_document.assume_role_policy[0] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_iam_policy_document" "assume_role_policy" {
       + id            = (known after apply)
@@ -4635,7 +4973,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.module.eks_managed_node_group["platform"].data.aws_ssm_parameter.ami[0] will be read during apply
+  # module.eks.module.eks.module.eks_managed_node_group["platform"].data.aws_ssm_parameter.ami[0] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_ssm_parameter" "ami" {
       + arn            = (known after apply)
@@ -4648,7 +4986,7 @@ Terraform planned the following actions, but then encountered a problem:
       + version        = (known after apply)
     }
 
-  # module.cluster.module.eks.module.eks_managed_node_group["platform"].aws_iam_role.this[0] will be created
+  # module.eks.module.eks.module.eks_managed_node_group["platform"].aws_iam_role.this[0] will be created
   + resource "aws_iam_role" "this" {
       + arn                   = (known after apply)
       + assume_role_policy    = (known after apply)
@@ -4676,14 +5014,14 @@ Terraform planned the following actions, but then encountered a problem:
       + inline_policy (known after apply)
     }
 
-  # module.cluster.module.eks.module.eks_managed_node_group["platform"].aws_iam_role_policy_attachment.additional["ssm"] will be created
+  # module.eks.module.eks.module.eks_managed_node_group["platform"].aws_iam_role_policy_attachment.additional["ssm"] will be created
   + resource "aws_iam_role_policy_attachment" "additional" {
       + id         = (known after apply)
       + policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
       + role       = (known after apply)
     }
 
-  # module.cluster.module.eks.module.kms.data.aws_caller_identity.current[0] will be read during apply
+  # module.eks.module.eks.module.kms.data.aws_caller_identity.current[0] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_caller_identity" "current" {
       + account_id = (known after apply)
@@ -4692,7 +5030,7 @@ Terraform planned the following actions, but then encountered a problem:
       + user_id    = (known after apply)
     }
 
-  # module.cluster.module.eks.module.kms.data.aws_iam_policy_document.this[0] will be read during apply
+  # module.eks.module.eks.module.kms.data.aws_iam_policy_document.this[0] will be read during apply
   # (config refers to values not yet known)
  <= data "aws_iam_policy_document" "this" {
       + id                        = (known after apply)
@@ -4770,7 +5108,7 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.module.kms.data.aws_partition.current[0] will be read during apply
+  # module.eks.module.eks.module.kms.data.aws_partition.current[0] will be read during apply
   # (depends on a resource or a module with changes pending)
  <= data "aws_partition" "current" {
       + dns_suffix         = (known after apply)
@@ -4779,7 +5117,7 @@ Terraform planned the following actions, but then encountered a problem:
       + reverse_dns_prefix = (known after apply)
     }
 
-  # module.cluster.module.eks.module.kms.aws_kms_alias.this["cluster"] will be created
+  # module.eks.module.eks.module.kms.aws_kms_alias.this["cluster"] will be created
   + resource "aws_kms_alias" "this" {
       + arn            = (known after apply)
       + id             = (known after apply)
@@ -4790,7 +5128,7 @@ Terraform planned the following actions, but then encountered a problem:
       + target_key_id  = (known after apply)
     }
 
-  # module.cluster.module.eks.module.kms.aws_kms_key.this[0] will be created
+  # module.eks.module.eks.module.kms.aws_kms_key.this[0] will be created
   + resource "aws_kms_key" "this" {
       + arn                                = (known after apply)
       + bypass_policy_lockout_safety_check = false
@@ -4817,12 +5155,12 @@ Terraform planned the following actions, but then encountered a problem:
         }
     }
 
-  # module.cluster.module.eks.module.eks_managed_node_group["platform"].module.user_data.null_resource.validate_cluster_service_cidr will be created
+  # module.eks.module.eks.module.eks_managed_node_group["platform"].module.user_data.null_resource.validate_cluster_service_cidr will be created
   + resource "null_resource" "validate_cluster_service_cidr" {
       + id = (known after apply)
     }
 
-Plan: 156 to add, 0 to change, 0 to destroy.
+Plan: 167 to add, 0 to change, 0 to destroy.
 
 Warning: Resource Destruction Considerations
 
@@ -4864,7 +5202,7 @@ Error: reading KMS Alias (alias/zenith-cloudtrail): empty result
 
 Error: Invalid count argument
 
-  on .terraform/modules/cluster.eks/modules/eks-managed-node-group/main.tf line 2, in data "aws_partition" "current":
+  on .terraform/modules/eks.eks/modules/eks-managed-node-group/main.tf line 2, in data "aws_partition" "current":
    2:   count = var.create && var.partition == "" ? 1 : 0
 
 The "count" value depends on resource attributes that cannot be determined
@@ -4874,7 +5212,7 @@ resources that the count depends on.
 
 Error: Invalid count argument
 
-  on .terraform/modules/cluster.eks/modules/eks-managed-node-group/main.tf line 5, in data "aws_caller_identity" "current":
+  on .terraform/modules/eks.eks/modules/eks-managed-node-group/main.tf line 5, in data "aws_caller_identity" "current":
    5:   count = var.create && var.account_id == "" ? 1 : 0
 
 The "count" value depends on resource attributes that cannot be determined

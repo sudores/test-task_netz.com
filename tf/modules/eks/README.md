@@ -1,4 +1,4 @@
-# `modules/cluster`
+# `modules/eks`
 
 EKS: an Auto Mode cluster for scale-out, a small tainted managed node group for
 the admission path, API-only authentication, and envelope encryption of
