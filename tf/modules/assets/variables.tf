@@ -65,7 +65,17 @@ variable "kms_key_arn" {
 }
 
 variable "read_prefixes" {
-  description = "Object key prefixes the reader role may read. [\"*\"] grants the whole bucket."
+  description = <<-EOT
+    Key patterns the reader role may read, appended to the bucket ARN as given.
+
+    These are IAM resource patterns, not path prefixes, so a trailing `*` is
+    required and its absence is silent: `["merchant/"]` grants GetObject on the
+    single exact key `merchant/` and nothing beneath it, which presents as
+    AccessDenied on every object while ListBucket still works. Write
+    `["merchant/*"]`.
+
+    ["*"] grants the whole bucket.
+  EOT
   type        = list(string)
   default     = ["*"]
 

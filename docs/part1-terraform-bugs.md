@@ -85,7 +85,7 @@ behaviour change; a module with no constraint silently rides those changes. The 
 unrelated `terraform init -upgrade` in the root changing what this module creates, with no diff in
 this directory to explain it.
 
-**Fix.** `versions.tf` pins `>= 5.80.0, < 6.0.0` and `required_version >= 1.9.0`. The root stack pins
+**Fix.** `versions.tf` pins `>= 6.0.0, < 7.0.0` and `required_version >= 1.9.0`. The root stack pins
 the provider to an exact version with a committed lock file; the module's range states what it is
 *compatible* with, which is the correct division of labour — ranges in modules, exact pins plus hashes
 at the root.
@@ -142,8 +142,11 @@ public-access blocks added in #6. Trivy raises `aws-iam-no-policy-wildcards`.
 
 **Fix.** `s3:ListBucket` on the bucket ARN (with an optional `s3:prefix` condition when the caller
 asks for narrower access), `s3:GetObject`/`s3:GetObjectVersion` on object ARNs only, and — because
-the extension encrypts with a customer-managed key — `kms:Decrypt` on that one key, conditioned with
-`kms:ViaService = s3.<region>.amazonaws.com`. That last permission is the one the wildcard was hiding:
+the extension *can* encrypt with a customer-managed key — `kms:Decrypt` on that one key, conditioned
+with `kms:ViaService = s3.<region>.amazonaws.com`. Stated conditionally on purpose: `var.kms_key_arn`
+defaults to `null` and the root never passes it, so as wired the bucket is SSE-S3 and the `kms:Decrypt`
+statement is not generated at all. An earlier version of this line asserted the CMK as fact for the
+deployed configuration, which it is not. That last permission is the one the wildcard was hiding:
 without it, `GetObject` on an SSE-KMS object fails with a misleading `AccessDenied`, which is exactly
 the kind of thing that gets "fixed" by widening the policy again.
 
@@ -169,12 +172,19 @@ to pass two values that disagree — and the issuer one removes the silent failu
   wrong in a way nobody checks.
 
   Trivy **has** now been run, at the version the gate installs (v0.70.0), over `tf/` and over the
-  whole repository. The useful result is a negative one: **none of the three HIGH/CRITICAL findings
-  it raises is in this module.** They are `AVD-AWS-0104` (unrestricted egress, inside the downloaded
-  `terraform-aws-eks` module), `AVD-AWS-0095` (an SNS topic in `modules/detection`) and
-  `AVD-AWS-0132` (the access-log bucket in `modules/guardrails` using SSE-S3, which Trivy's own
-  check text says is the correct choice for a logging destination). All three are accepted with
-  reasons in `.trivyignore`.
+  whole repository. The useful result is a negative one: **no HIGH or CRITICAL finding it raises is
+  in this module** — confirmed by re-running with `--ignorefile /dev/null`, so the answer is not an
+  artefact of the suppressions, and separately against `tf/modules/assets` alone, which reports zero.
+  That check was worth doing: `.trivyignore` has no path scope, so an accepted id is suppressed
+  repository-wide, and this bucket resolves to SSE-S3 exactly like the one the `AVD-AWS-0132`
+  acceptance was written for. If that rule fired here it would have been hidden.
+
+  Two ids still fire and are accepted with reasons in `.trivyignore`: `AVD-AWS-0104` (unrestricted
+  egress, inside the downloaded `terraform-aws-eks` module) and `AVD-AWS-0095` (an SNS topic in
+  `modules/detection`). The third acceptance, `AVD-AWS-0132`, now raises **nothing at any severity**
+  anywhere in `tf/` — so it is a dead suppression rather than an accepted finding, and it is flagged
+  as such in `.trivyignore` rather than quietly deleted, because a suppression that stopped being
+  needed is worth one line explaining why.
 
   So the defects described above are fixed as far as this scanner can tell, and the honest caveat is
   the one that was always there: a scanner agreeing with you is weaker evidence than it looks, since

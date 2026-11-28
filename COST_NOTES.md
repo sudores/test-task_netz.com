@@ -500,17 +500,23 @@ roughly-a-dollar-a-month rate this repository already uses is the cheapest bug f
 the two alert topics share one key rather than having one each, because a key is priced per key and
 the two have the same threat model.
 
-**Now the gap, and the honest version is worse than the one the brief anticipates.**
+**The gap this section used to describe — fixed, and the narrower version that remains.**
 
-`tf/modules/guardrails/variables.tf` declares `budget_subscriber_emails` with `default = []`, and
-`tf/main.tf`'s `module "guardrails"` block **does not pass it**. The module creates **no**
-`aws_sns_topic_subscription` of any kind. The `alert_email_addresses` list in `tf/main.tf` goes to
-`module "detection"`, which subscribes it to the two *security* topics — not to the cost topic.
+What was here said `tf/main.tf` did not pass `budget_subscriber_emails`, so the budget notification
+published into a correctly encrypted, correctly scoped SNS topic with zero subscriptions: the alert
+fires and nobody is told. It called that the most important finding in the document and said the fix
+was one argument at one call site.
 
-So as committed: **the budget notification publishes into a correctly encrypted, correctly scoped SNS
-topic with zero subscriptions.** The alert fires and nobody is told. That is the same failure mode the
-KMS comment exists to prevent, arrived at by a different route, and it is the most important finding in
-this document. The fix is one argument at one call site.
+It was, and the argument is now passed — `tf/main.tf`'s `module "guardrails"` block sets
+`budget_subscriber_emails = local.alert_email_addresses`, the same list `module "detection"` uses, so
+cost and security alerts cannot drift to different recipients.
+
+The narrower fact that survives, and the reason this is rewritten rather than deleted: the **topic**
+still has no `aws_sns_topic_subscription`. Delivery rides on AWS Budgets' own
+`subscriber_email_addresses` instead, which is deliberate — Budgets emails directly, so a human is
+told even if the topic is misconfigured, and the topic stays available for a future non-email
+subscriber. The `PendingConfirmation` caveat below still applies, because an unconfirmed SNS
+subscription is indistinguishable from a working one until something tries to publish.
 
 The gap the brief anticipates applies on top, as `modules/detection`'s own comment records for the
 security topics: an **email subscription is created in `PendingConfirmation`** and stays there until a
@@ -599,7 +605,7 @@ the toggle strands a half-promoted canary that then cannot be rolled back.
    GuardDuty. A runaway driven by *traffic* or by a provisioning loop is untouched by it. What bounds
    those is the namespace `ResourceQuota` and the node group's `max_size` — and, for Auto Mode,
    nothing, because there is no NodePool with a limit.
-2. **Nothing trips it automatically.** The budget notification goes to SNS (currently to nobody); the
+2. **Nothing trips it automatically.** The budget notification emails its subscribers and publishes to SNS; the
    parameter is flipped by a human. An automated path — SNS to a Lambda that writes `false` — needs a
    principal allowed to write the parameter, which is exactly the authority the deny removes from
    everything that exists. That is the right trade for now: a cost brake that can slam itself on

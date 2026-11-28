@@ -11,7 +11,11 @@ does not know it: the ALB is created by the Kubernetes ingress, which ArgoCD
 reconciles *after* this stack has applied. There is no ordering that makes that
 value available during the first apply, so the module does not pretend
 otherwise — `origin_hostname = null` skips the origin records and the SaaS
-fallback origin, and everything else still applies.
+fallback origin -- and, because `enable_saas` depends on that same local, the
+merchant custom hostname and its certificate too. What still applies is the zone
+settings, the WAF, the rate limit and the cache rules; "everything else" was too
+generous, since `cloudflare_dns_record.app` is the public API record and it is
+one of the records skipped.
 
 Two ways to close the loop, both legitimate:
 

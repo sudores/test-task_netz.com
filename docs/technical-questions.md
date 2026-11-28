@@ -365,9 +365,9 @@ and `presets.kubernetesAttributes.enabled` — the node-level collection and the
 from the two paragraphs above. `gitops/platform/namespaces/namespaces.yaml` enforces Pod Security
 `baseline` rather than `restricted` on that namespace *specifically* because the collector reads
 container logs from the host filesystem, and its comment points at this question as the reason the
-trade is worth it. What does not exist is a **destination**: there is no `config:` block overriding
-the chart's pipelines, no exporter, and therefore no backend — the logs pipeline terminates in the
-chart's default exporter and the records are discarded. Three smaller gaps follow from the same
+trade is worth it. What does not exist is a **destination**: the chart's `config:` block names `debug`
+as its only logs exporter, which writes a count rather than the records, so there is no backend —
+the records are discarded either way, but by a declared exporter rather than an inherited default. Three smaller gaps follow from the same
 omission: there is no `file_storage` extension and no `sending_queue`, so the durability argument
 above is only partly bought; there is no retention or redaction policy anywhere; and the collector is
 deliberately not pinned to the platform pool, on the stated grounds that "their absence is not an

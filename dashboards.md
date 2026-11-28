@@ -1,6 +1,6 @@
 # Observability & SLOs
 
-Two objectives, six alerts, four dashboards, and an honest account of what none of it can see.
+Two objectives, seven alerts, four dashboards, and an honest account of what none of it can see.
 
 The authority for everything numeric in this document is
 [`gitops/platform/observability/slo-rules.yaml`](gitops/platform/observability/slo-rules.yaml). That
@@ -985,10 +985,10 @@ component, because "we have observability" is a claim that is usually a stub wea
 | Alertmanager | **declared**, same chart; **no receiver, route or inhibition rule configured anywhere** | same |
 | Grafana | **declared**, `defaultDashboardsEnabled: true`, datasource auto-provisioned by the chart | same |
 | Upstream Kubernetes/VM alert rules | **declared**, `defaultRules: create: true` | same |
-| Our SLO rules | **written**, 7 recording rules + 6 alerts | [`slo-rules.yaml`](gitops/platform/observability/slo-rules.yaml) |
+| Our SLO rules | **written**, 8 recording rules + 7 alerts | [`slo-rules.yaml`](gitops/platform/observability/slo-rules.yaml) |
 | Our scrape config | **written**, `VMServiceScrape` with `podTargetLabels` | [`scrape.yaml`](gitops/apps/checkout/base/scrape.yaml) |
 | Our dashboards | **specified in this document**; no JSON, no provisioning ConfigMap | here |
-| OTel collector | **declared**, `opentelemetry-collector` chart pinned `0.183.2`, DaemonSet, contrib image, `logsCollection` + `kubernetesAttributes` presets — but **no `config:` block, so no exporter**: it collects and discards | [`charts/platform/values.yaml`](charts/platform/values.yaml) |
+| OTel collector | **declared**, `opentelemetry-collector` chart pinned `0.183.2`, DaemonSet, contrib image, `logsCollection` + `kubernetesAttributes` presets. There is now an explicit `config:` block, and its exporter is `debug` — so it still collects and discards, but the discarding is **named in the values file** rather than inherited from a default | [`charts/platform/values.yaml`](charts/platform/values.yaml) |
 | Log destination | **absent** — the pipeline exists, the backend does not | — |
 | OTel instrumentation in the service | **absent** | — |
 | Traces | **absent** — no span is ever created anywhere | — |
@@ -1014,10 +1014,12 @@ wave 1, `mode: daemonset`, image `otel/opentelemetry-collector-contrib`, with
 into a logs pipeline; `kubernetesAttributes` enriches each record with pod, namespace and container
 metadata. So a real log pipeline exists, on every node, and it works.
 
-**What is missing is a destination.** There is no `config:` block anywhere in the chart — no `exporters`,
-no `pipelines`, no `service` section — so the chart's defaults apply, and the logs pipeline terminates in
-the collector's own default exporter. Container logs are read off every node, enriched, and then
-**discarded**.
+**What is missing is a destination.** The chart now carries an explicit `config:` block with a `debug`
+exporter and a one-exporter logs pipeline, which is the same shape the preset would have built by
+default — so container logs are still read off every node, enriched, and then **discarded**. What
+changed is only that the discarding is declared: `debug` with no verbosity writes a count rather than
+the records, and a reader of `values.yaml` can see there is no backend instead of having to know what
+the chart's default exporter does.
 
 **That is worse than having no collector at all**, and the reason is a defect class this repository keeps
 catching in its own comments, arriving here in infrastructure form: *it reads as working.* The DaemonSet
@@ -1150,7 +1152,7 @@ request shape. Putting `merchant_id` on a metric to find out would be the cardin
 - **Panics, via a `recover()` in `instrument`** — and this closes a real gap, not just a reporting one.
   Today `instrument` calls `next.ServeHTTP`, then computes elapsed time and calls `observe()`. A panic in
   a handler unwinds past all of that: `net/http` recovers at the connection level, logs, and closes the
-  connection. **So a panicking request is recorded nowhere at all** — no 5xx, no latency observation, not
+  connection. **That used to mean a panicking request was recorded nowhere at all** — no 5xx, no latency observation, not
   even a count. The error budget does not move, the burn alerts stay quiet, and the only trace is a
   stack in the container log and a 502 the ALB generates in CloudWatch, which nothing here scrapes. One
   `defer` that recovers, reports to Sentry, observes a `5xx`, and writes a 500 fixes the metric, the
@@ -1356,8 +1358,8 @@ discover.
   502s from a pod draining badly, or from the panic case above — are invisible to every rule here.
 - **No log destination — which is not the same as no log pipeline.** The service logs structured JSON to
   stdout, which is right, and the OTel collector DaemonSet really does read every node's container logs
-  and enrich them with Kubernetes attributes. There is simply nowhere for them to go: no `config:` block
-  exists in the chart, so no exporter is configured and the pipeline ends in the default. Logs are
+  and enrich them with Kubernetes attributes. There is simply nowhere for them to go: the chart's
+  `config:` block names `debug` as the exporter, which writes a count and drops the records. Logs are
   therefore still node-local, still lost when a pod is deleted, and still reachable only with
   `kubectl logs` — so the tenant-mismatch warning and the malformed-`TENANT_HOSTS` warning, both written
   specifically to be seen, are seen only by someone who already knows to look. The distinction matters
@@ -1477,11 +1479,11 @@ For the README's Mock & Non-Execution Register.
 | --- | --- | --- |
 | **Grafana dashboards** | specified as panels-with-queries in `dashboards.md`; no dashboard JSON and no provisioning ConfigMap exists, so Grafana arrives with the chart's upstream dashboards only | one `ConfigMap` per dashboard in `gitops/platform/observability`, labelled `grafana_dashboard: "1"` for the chart's sidecar, transcribed from the queries in `dashboards.md` |
 | **SLO rules: parsed in CI, still not evaluated** | `validate.yml` now renders `gitops/platform/observability`, lifts the `VMRule`'s `.spec` into a Prometheus rule file and runs `promtool check rules` over it as a blocking gate — so the expressions are syntax- and type-checked on every pull request. What is still unrun is `promtool test rules`, the pass that catches a *wrong* expression rather than an invalid one, and nothing has checked a query's labels against a real scrape | rule unit tests with a synthetic series feed — which is the gate that would have caught the denominator defect above offline, instead of a careful read of `app/main.go` |
-| **Availability SLI not route-scoped** | `checkout:error_ratio*` divides 5xx by *all* namespace traffic, probes and scrapes included — ≈3.2 req/s of permanent 2xx in production. The latency rule is route-scoped; the ratios are not. A total failure of `POST /api/checkout` reads as ~25%, and an edge-side outage fires nothing at all | `route="POST /api/checkout"` on both halves of each ratio, plus a traffic-level alert on the business route — and a minimum-traffic conjunction on the aggregate alerts in the same change, because the probe floor is currently what stops one 5xx in a quiet window from paging |
+| **Availability SLI not route-scoped** — **fixed, see defect 1 above; this row is kept for the reasoning** | `checkout:error_ratio*` used to divide 5xx by *all* namespace traffic, probes and scrapes included — ≈3.2 req/s of permanent 2xx in production. The latency rule is route-scoped; the ratios are not. A total failure of `POST /api/checkout` reads as ~25%, and an edge-side outage fires nothing at all | `route="POST /api/checkout"` on both halves of each ratio, plus a traffic-level alert on the business route — and a minimum-traffic conjunction on the aggregate alerts in the same change, because the probe floor is currently what stops one 5xx in a quiet window from paging |
 | **Absolute request rates doubled** | the `VMServiceScrape` selector matches both the stable and canary Services, both expose `metrics`, and Rollouts points both at the same ReplicaSet in steady state — so every pod is scraped twice and `checkout:request_rate5m` reads 2×. Ratios and quantiles are unaffected; a traffic graph halves when a rollout starts | drop the `service` label with `metricRelabelConfigs`, or scrape pods directly with a `VMPodScrape`; verify against a running cluster before calling either a fix |
-| **Panics are unmeasured** | `observe()` runs after `next.ServeHTTP` with no `defer`, so a panicking request produces no counter, no latency sample and no 5xx — invisible to every SLO rule | a `defer`/`recover` in `instrument` that observes a `5xx` and writes a 500, which also becomes the first Sentry capture point |
-| **No Alertmanager receiver** | six alerts with `severity: page`/`ticket` and no receiver, route or inhibition rule configured anywhere in this repository, so a firing alert pages nobody | an Alertmanager config with routes matching those severity labels and a dead-man's-switch route, as chart values or a `VMAlertmanagerConfig` |
-| **OTel collector collects and discards** | `opentelemetry-collector` 0.183.2 is declared as a DaemonSet with the `logsCollection` and `kubernetesAttributes` presets, so a real log pipeline runs on every node — but there is no `config:` block anywhere in the chart, so no exporter exists and every record is dropped. It is worse than no collector because it reads as working: the DaemonSet is Running, the Application is Healthy, and the `observability` namespace carries a deliberate PSA `baseline` exception justifying it | an `exporter` and explicit `pipelines`; **VictoriaLogs** as the backend, since the VictoriaMetrics stack is already in this namespace and its chart repository is already in the AppProject's `sourceRepos`; `file_storage` plus a `sending_queue`, without which a collector restart loses what it buffered during the incident; and a retention and redaction policy at the collector, which is where redaction belongs on a checkout path |
+| **Panics are unmeasured** — **fixed; kept for the reasoning** | `observe()` used to run after `next.ServeHTTP` with no `defer`, so a panicking request produced no counter, no latency sample and no 5xx — invisible to every SLO rule. `app/main.go` now observes inside a `defer` that recovers, logs with a stack and writes a 500 if the response is uncommitted | a `defer`/`recover` in `instrument` that observes a `5xx` and writes a 500, which also becomes the first Sentry capture point |
+| **No Alertmanager receiver** | seven alerts with `severity: page`/`ticket` and no receiver, route or inhibition rule configured anywhere in this repository, so a firing alert pages nobody | an Alertmanager config with routes matching those severity labels and a dead-man's-switch route, as chart values or a `VMAlertmanagerConfig` |
+| **OTel collector collects and discards** | `opentelemetry-collector` 0.183.2 is declared as a DaemonSet with the `logsCollection` and `kubernetesAttributes` presets, so a real log pipeline runs on every node — but its `config:` block exports to `debug`, which writes a count and drops every record. It is worse than no collector because it reads as working: the DaemonSet is Running, the Application is Healthy, and the `observability` namespace carries a deliberate PSA `baseline` exception justifying it | an `exporter` and explicit `pipelines`; **VictoriaLogs** as the backend, since the VictoriaMetrics stack is already in this namespace and its chart repository is already in the AppProject's `sourceRepos`; `file_storage` plus a `sending_queue`, without which a collector restart loses what it buffered during the incident; and a retention and redaction policy at the collector, which is where redaction belongs on a checkout path |
 | **No traces at all** | the service is stdlib-only with a hand-rolled Prometheus endpoint — no OTel SDK, no `TracerProvider`, no context propagation, and `traceparent` appears nowhere — so the collector's traces pipeline has no producer even before the exporter question. Latency is a number with no decomposition into edge, ALB, handler and database | `go.opentelemetry.io/otel` + `otelhttp` in the service and `otelsql` once Postgres exists, a `traceparent` injected at the edge, gateway-mode collection with tail sampling, and a trace store — accepting that it ends the empty-dependency-graph property the signed artefact currently rests on |
 | **Sentry not integrated** | no SDK, no DSN, no mention of Sentry in the repository. The boundary, the capture points and the PII rules are designed in `dashboards.md` and nothing is wired | the DSN through the already-wired-and-unused `ExternalSecret`, `release` set to the image digest, `sendDefaultPii: false`, request bodies never captured, and no cross-tenant `merchant_id` in any payload |
 | **Edge and ingress telemetry absent** | no Cloudflare Logpush or Analytics pull and no CloudWatch exporter, and ALB access logs are not enabled — so WAF blocks, rate-limiter mitigations, ALB queueing and ALB-generated 5xx are invisible, which is why SLO2 is measured at the service rather than at the ingress | Logpush to the account log bucket, and a CloudWatch exporter or ALB access logs in the metrics pipeline |

@@ -96,4 +96,17 @@ AVD-AWS-0095
 # and the public-access block do not already cover. Expires 2027-05-31; if S3
 # log delivery gains SSE-KMS support before then, this becomes a fix rather
 # than an acceptance.
+#
+# RE-MEASURED 2026-11-28, and this entry is now dead. Running the pinned
+# scanner over tf/ with `--ignorefile /dev/null` raises this rule nowhere, at
+# any severity -- so nothing is being suppressed and the acceptance above
+# describes a finding that no longer exists.
+#
+# Left in place with this note rather than deleted, for one audit cycle: a
+# suppression that silently stopped matching is worth knowing about, because
+# the reason matters. Either the check changed between versions or the resource
+# did, and until somebody establishes which, deleting the line would also
+# delete the question. If the next person confirms the rule is gone for good,
+# delete both this note and the entry; if it comes back, the reasoning above is
+# still the right acceptance.
 AVD-AWS-0132

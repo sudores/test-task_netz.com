@@ -104,6 +104,7 @@ jobs:
       - name: vet and test
         working-directory: app
         run: |
+          set -euo pipefail
           go vet ./...
           go test -race -count=1 ./...
 

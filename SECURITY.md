@@ -11,8 +11,12 @@ not by product category.
 
 Two framing notes before anything else.
 
-**Nothing in this repository has been executed.** No `terraform plan`, no cluster, no AWS account,
-no pipeline run — see the Mock & Non-Execution Register in [`README.md`](README.md). So every claim
+**No infrastructure in this repository has been created.** No `terraform plan`, no cluster, no AWS
+account — see the Mock & Non-Execution Register in [`README.md`](README.md). Narrower than the
+blanket "nothing has been executed" this used to say, because that was not true: the pipeline has
+run, and Trivy, `terraform fmt`, `validate`, `helm template` and the Go tests have all been run
+locally at the pinned versions, with results recorded in that register. What has never run is
+anything that needs an account or a cluster. So every claim
 here is a claim about code, checkable by reading the file cited next to it. Where a control's
 behaviour depends on something only a running system can show, it is marked unverified, and
 [Unverified claims](#unverified-claims) collects them in one place.
@@ -477,15 +481,24 @@ present tense, and `tf/modules/cluster/variables.tf` now defaults `endpoint_publ
 `false` with paired validations that refuse an enabled endpoint and an empty CIDR list. The comment
 is stale relative to its own code; the scanner setting it argues for is still right.
 
-### The lock file does not exist
+### The lock file, which used to be the gap here
 
-`tf/.terraform.lock.hcl` is **not committed**, and the version constraints are therefore the only
-provider pin. They trust the registry to keep a published version immutable, which is exactly the
-trust a lock file's `h1:`/`zh:` hashes remove. It cannot be written by hand; it needs
-`terraform providers lock -platform=linux_amd64 -platform=darwin_arm64`, which has not been run
-here. `validate.yml` reports its absence as a `::notice::` rather than a failure, deliberately —
-failing every pull request over a known, documented gap teaches people to ignore the check — and the
-comment says it becomes a hard failure in the same change that commits the file.
+This section described `tf/.terraform.lock.hcl` as not committed, leaving version constraints as the
+only provider pin — trusting the registry to keep a published version immutable, which is exactly
+the trust a lock file's `h1:`/`zh:` hashes remove. It also said `validate.yml` reported its absence
+as a `::notice::` rather than a failure, and that the notice would become a hard failure in the same
+change that committed the file.
+
+Both halves have happened. `terraform providers lock -platform=linux_amd64 -platform=darwin_arm64`
+was run for both roots, so `tf/.terraform.lock.hcl` (7 providers) and
+`tf/s3_state/.terraform.lock.hcl` (1) are committed with multi-platform hashes, and `validate.yml`'s
+check is now a hard failure on either root rather than a notice. `terraform.yml` passes
+`-lockfile=readonly`, so a provider that does not match a recorded hash stops the run instead of
+being silently re-resolved.
+
+Kept as a section rather than deleted because the reasoning is the transferable part: a gate that
+warns about a known gap trains people to ignore it, so the notice was only defensible for as long as
+the gap was real.
 
 ### What is still open
 
@@ -1134,9 +1147,11 @@ caveat.
 
 ## Unverified claims
 
-Nothing in this repository has been executed: no AWS account, no cluster, no pipeline run. The
-following claims in this document therefore rest on reading code and provider schemas rather than on
-observed behaviour, and each should be checked on the first real run:
+No AWS account and no cluster has ever existed for this repository, so nothing below has been
+observed against one. (The pipeline itself has run, and the scanners and unit tests with it — see
+the register; what follows is the subset that an account or a cluster would be needed to confirm.)
+The following claims in this document therefore rest on reading code and provider schemas rather
+than on observed behaviour, and each should be checked on the first real run:
 
 1. **Every IAM policy's effective behaviour.** No `terraform plan` has run, so no trust policy, deny
    statement or boundary condition has been evaluated by AWS. Specifically unverified: that the

@@ -148,21 +148,31 @@ steps:
         --file Dockerfile \
         .
 
-      # Unpacked as well, because the two consumers want different shapes:
-      # Trivy scans the archive, crane pushes the layout. Same bytes.
+      # Unpacked, because the tar is an intermediate and the *directory* is
+      # what both consumers want.
+      #
+      # An earlier version of this section scanned the tar and said the two
+      # consumers wanted different shapes. That was wrong, and wrong in a way
+      # worth keeping visible: Trivy cannot read an OCI-format tar at all. Its
+      # `docker-archive` reader expects `manifest.json` at the tar root, which
+      # an OCI export does not have, and its OCI reader expects a directory
+      # containing `index.json`. Pointing it at `image.tar` fails both ways at
+      # once -- so the "corrected" step reproduced a scan failure at the exact
+      # step it was supposed to fix.
       mkdir -p "${RUNNER_TEMP}/layout"
       tar -xf "${RUNNER_TEMP}/image.tar" -C "${RUNNER_TEMP}/layout"
 
   # Cause C, structurally removed rather than fixed.
   #
-  # Scanning the archive means this step cannot fail for want of credentials and
-  # cannot pass by scanning a stale image: there is no registry involved and no
-  # tag to resolve. It can only scan the bytes this run produced.
+  # Scanning the local layout means this step cannot fail for want of
+  # credentials and cannot pass by scanning a stale image: there is no registry
+  # involved and no tag to resolve. It can only scan the bytes this run
+  # produced.
   - name: scan
     uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
     with:
       scan-type: image
-      input: ${{ runner.temp }}/image.tar
+      input: ${{ runner.temp }}/layout
       severity: HIGH,CRITICAL
       exit-code: "1"
 
