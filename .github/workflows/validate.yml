@@ -468,18 +468,35 @@ jobs:
           set -euo pipefail
           "${PYTHON}" scripts/check-yaml.py
 
-      # The lock file is the only pin that cannot be written by hand, and it is
-      # not committed yet. Reported as a notice rather than a failure, because
-      # failing every pull request over a known, documented gap teaches people
-      # to ignore the check. It becomes a hard failure in the same change that
-      # commits the lock file.
-      - name: provider lock file
+      # The lock file is the only pin that cannot be written by hand, and it now
+      # exists for both roots -- so this is a hard failure, as its previous
+      # version promised it would become "in the same change that commits the
+      # lock file". It was a notice while the file was a documented gap, because
+      # failing every pull request over a known absence teaches people to ignore
+      # the check; that reason is spent.
+      #
+      # Both roots, because `tf/s3_state` is a root of its own and its providers
+      # are hashed separately. Checking only the main one would let the
+      # bootstrap stack -- the one a human applies, with the widest credentials
+      # in the estate -- drift onto an unhashed provider.
+      #
+      # This is a presence check, not a verification: `terraform.yml` runs
+      # `init -lockfile=readonly`, which is what actually refuses a provider
+      # whose hashes do not match. What this step catches is the file going
+      # missing, which no later step would notice.
+      - name: provider lock files
         run: |
-          if [ -f tf/.terraform.lock.hcl ]; then
-            echo "lock file present"
-          else
-            echo "::notice::tf/.terraform.lock.hcl is not committed; providers are pinned by version only (docs/supply-chain-pins.md)"
-          fi
+          set -euo pipefail
+          missing=0
+          for root in tf tf/s3_state; do
+            if [ -f "${root}/.terraform.lock.hcl" ]; then
+              echo "${root}: lock file present ($(grep -c '^provider ' "${root}/.terraform.lock.hcl") providers)"
+            else
+              echo "::error::${root}/.terraform.lock.hcl is missing; run: terraform -chdir=${root} providers lock -platform=linux_amd64 -platform=darwin_arm64"
+              missing=1
+            fi
+          done
+          [ "${missing}" -eq 0 ]
 
       # Helm, pinned. It is not a convenience here: it renders the manifests
       # the policy gate below judges, so its version is part of the artifact
