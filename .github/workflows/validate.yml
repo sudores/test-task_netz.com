@@ -180,6 +180,64 @@ jobs:
           exit-code: "1"
           trivy-config: .trivy.yaml
 
+      # The step above sees upstream Terraform modules, and only as long as it
+      # can reach them.
+      #
+      # `.trivy.yaml` sets exclude-downloaded-modules: false, and Trivy honours
+      # it by *cloning* each remote `source` into its own cache -- it does not
+      # wait for `terraform init`. So the scan above covers third-party IaC,
+      # which is deliberate and is where the finding that mattered most was
+      # found. The failure mode is that this coverage is contingent on egress
+      # and loses itself quietly: on a runner that cannot reach github.com,
+      # Trivy logs
+      #
+      #   Failed to load module. Maybe try 'terraform init'?
+      #
+      # carries on with what it could parse, and still exits 0 if first-party
+      # Terraform is clean. The gate narrows from "sees upstream" to
+      # "first-party only" and reports success either way -- the same defect as
+      # flipping exclude-downloaded-modules back to true, arrived at through
+      # network policy rather than a reviewable line.
+      #
+      # So the coverage is asserted rather than assumed. A second, Terraform-only
+      # pass with --exit-code 0, which decides nothing about findings and exists
+      # purely to be read: if any module failed to load, this job fails and says
+      # the scan above was narrower than it looks. `trivy` is on PATH because
+      # the action's setup step puts it there.
+      #
+      # Ordered after the gate on purpose. A finding is the more important
+      # signal and should be the first thing in the log; this answers the next
+      # question, which is whether a clean gate was a complete one.
+      - name: the scan above has to have reached the upstream modules
+        run: |
+          set -euo pipefail
+
+          log="${RUNNER_TEMP}/trivy-module-resolution.log"
+
+          # --config, because the thing being verified is configured there:
+          # with exclude-downloaded-modules left at its default this pass
+          # would not try to load a module at all and the check would be
+          # vacuous.
+          trivy config tf \
+            --config .trivy.yaml \
+            --exit-code 0 \
+            > "${log}" 2>&1
+
+          if grep -q 'Failed to load module' "${log}"; then
+            echo "::error::Trivy could not load at least one upstream Terraform module, so the scan above covered first-party Terraform only."
+            echo
+            grep -F 'Failed to load module' "${log}" >&2
+            echo
+            echo "This is not a finding; it is the gate having silently stopped looking at third-party IaC."
+            echo "Trivy clones each remote module 'source' itself, so this means the runner could not reach"
+            echo "them -- egress policy, a rate limit, or a source that has moved. Fix the reachability."
+            echo "Do not work around it by setting exclude-downloaded-modules: true in .trivy.yaml: that"
+            echo "turns the same loss of coverage into a permanent one, and .trivy.yaml says why at length."
+            exit 1
+          fi
+
+          echo "every module source resolved; the scan above included upstream module code"
+
       # docs/supply-chain-pins.md is a promise; this is the part of it a machine
       # can keep. Everything third-party is pinned to an immutable identifier:
       # actions to a commit, images to a digest, Terraform modules to a commit.
@@ -368,17 +426,25 @@ jobs:
       # including the misconfigurations our wrapper modules cause inside
       # upstream ones.
       #
-      # It is not the only pass that reaches upstream, and the comment here
-      # used to say it was: that the repository-wide `trivy fs` in the
-      # `supply chain` job runs on a fresh checkout with no .terraform, so it
-      # covers first-party Terraform and nothing else. Trivy resolves a
-      # module's `source` itself rather than waiting for init, and the
-      # `supply chain` job demonstrably reports findings inside
-      # terraform-aws-eks from a clean checkout. Both passes can therefore fail
-      # on a file that does not exist in this repository, which is worth
-      # knowing before debugging one. `.trivy.yaml` carries the rest of the
-      # reasoning, including why exclude-downloaded-modules is false and what
-      # to do with a finding that is genuinely upstream's.
+      # What this step is *not* is the only pass that can see upstream, which
+      # is what the comment here used to claim: that the repository-wide
+      # `trivy fs` in the `supply chain` job runs on a fresh checkout with no
+      # .terraform, so it covers first-party Terraform and nothing else, and
+      # reading its green result as "the Terraform is clean" was the mistake
+      # this step existed to stop. That was wrong. Trivy's Terraform scanner
+      # clones a remote `source` into its own cache rather than waiting for
+      # init, so the `fs` pass reaches upstream too -- measured with
+      # `--network none`, where the upstream finding disappears and the
+      # first-party ones remain.
+      #
+      # What this step adds instead is determinism. After `terraform init` the
+      # module set is already resolved on disk at the pinned commits, so this
+      # pass scans a fixed local tree; the `fs` pass re-clones over the
+      # network every time, which makes its upstream coverage contingent on
+      # egress. That contingency is guarded in the `supply chain` job rather
+      # than tolerated here. `.trivy.yaml` carries the rest of the reasoning,
+      # including why exclude-downloaded-modules is false and what to do with
+      # a finding that is genuinely upstream's.
       #
       # It blocks, like every other scanner in this file. A scan whose findings
       # do not block is a report, and nobody reads reports.

@@ -64,14 +64,38 @@ misconfiguration:
     # reports, from a clean checkout, findings whose path is
     # `git::https:/github.com/terraform-aws-modules/terraform-aws-eks.git?ref=<sha>/...`.
     #
-    # The practical consequence is the reason to write it down: a HIGH or
-    # CRITICAL inside somebody else's module blocks the `supply chain`
-    # required check, and the file named in that finding does not exist in
-    # this repository. Somebody debugging a blocked merge goes looking in
-    # tf/ and finds nothing. The post-init pass in `terraform and helm` is
-    # still not redundant -- it scans with `scan-type: config` over `tf`
-    # after init, so it covers what init actually resolved -- but it is not
-    # the only pass that can fail on upstream.
+    # The mechanism is that Trivy's Terraform scanner clones a remote
+    # `source` into its own cache when it needs it. Measured both ways rather
+    # than inferred: with network, the `fs` pass lists that EKS path as a
+    # scanned target and raises AVD-AWS-0104; with `--network none`, Trivy
+    # logs `Failed to load module. Maybe try 'terraform init'?` and that
+    # finding disappears while the first-party ones stay.
+    #
+    # Two consequences, and both are the reason to write this down rather
+    # than leave it as trivia.
+    #
+    # A HIGH or CRITICAL inside somebody else's module blocks the
+    # `supply chain` required check, and the file named in the finding does
+    # not exist in this repository -- so whoever is debugging the blocked
+    # merge goes looking in tf/ for a path that was never there.
+    #
+    # And the coverage is silently network-dependent. On a runner that cannot
+    # reach github.com, Trivy logs that error, carries on, and still exits 0
+    # if first-party Terraform is clean: the gate degrades from "sees
+    # upstream" to "first-party only" without failing. That is structurally
+    # the same defect as setting exclude-downloaded-modules back to true,
+    # reached through egress policy instead of a config line, and it is
+    # exactly the shape this file's whole argument is against -- a scanner
+    # reporting success for a category it did not look at. So validate.yml's
+    # `supply chain` job asserts after the scan that no module failed to
+    # load, and fails if one did. This setting is only honest while that
+    # assertion exists.
+    #
+    # The post-init pass in `terraform and helm` is still not redundant, for
+    # a different reason than the one that used to be written here: after
+    # `terraform init` the module set is already resolved on disk, at the
+    # commits the lock and the `source` pins name, so that pass scans a fixed
+    # local tree instead of re-cloning over the network per scan.
     exclude-downloaded-modules: false
 
 scan:
