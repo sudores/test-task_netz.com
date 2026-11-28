@@ -363,17 +363,22 @@ jobs:
             --require-hashes -r scripts/requirements.txt
           echo "python=${RUNNER_TEMP}/venv/bin/python" >> "$GITHUB_OUTPUT"
 
-      # The Terraform, scanned *after* init -- which is the only state in which
-      # a downloaded module exists on disk.
+      # The Terraform, scanned with `scan-type: config` over tf/ and *after*
+      # init -- so this pass sees the module tree as init actually resolved it,
+      # including the misconfigurations our wrapper modules cause inside
+      # upstream ones.
       #
-      # This is the pass that can see the misconfigurations our wrapper modules
-      # cause inside upstream ones. The repository-wide `trivy fs` in the
-      # supply-chain job runs on a fresh checkout with no .terraform at all, so
-      # it covers first-party Terraform and nothing else; reading its green
-      # result as "the Terraform is clean" is the mistake this step exists to
-      # stop. `.trivy.yaml` carries the rest of the reasoning, including why
-      # exclude-downloaded-modules is false and what to do with a finding that
-      # is genuinely upstream's.
+      # It is not the only pass that reaches upstream, and the comment here
+      # used to say it was: that the repository-wide `trivy fs` in the
+      # `supply chain` job runs on a fresh checkout with no .terraform, so it
+      # covers first-party Terraform and nothing else. Trivy resolves a
+      # module's `source` itself rather than waiting for init, and the
+      # `supply chain` job demonstrably reports findings inside
+      # terraform-aws-eks from a clean checkout. Both passes can therefore fail
+      # on a file that does not exist in this repository, which is worth
+      # knowing before debugging one. `.trivy.yaml` carries the rest of the
+      # reasoning, including why exclude-downloaded-modules is false and what
+      # to do with a finding that is genuinely upstream's.
       #
       # It blocks, like every other scanner in this file. A scan whose findings
       # do not block is a report, and nobody reads reports.

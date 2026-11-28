@@ -50,11 +50,28 @@ misconfiguration:
     #     vendor the module or raise the finding upstream, not to turn this
     #     back on.
     #
-    # Note what it takes for this to do anything: downloaded modules only exist
-    # on disk after `terraform init`. The repository-wide `trivy fs` pass in
-    # validate.yml's supply-chain job runs on a fresh checkout, where there are
-    # none -- so that pass covers first-party Terraform only. The pass that can
-    # see upstream is the one in the `iac` job, which runs after init.
+    # This setting reaches both Terraform passes, which is worth stating
+    # because the obvious reading is that it reaches only one.
+    #
+    # The obvious reading went: downloaded modules exist on disk only after
+    # `terraform init`, the repository-wide `trivy fs` pass in validate.yml's
+    # `supply chain` job runs on a fresh checkout where there is no
+    # .terraform at all, so that pass sees first-party Terraform only and the
+    # `terraform and helm` job's post-init `config` pass is the one that sees
+    # upstream. It is wrong. Trivy resolves a module's `source` address
+    # itself rather than relying on init having run, so the `fs` pass fetches
+    # and scans upstream module source too -- which is why `supply chain`
+    # reports, from a clean checkout, findings whose path is
+    # `git::https:/github.com/terraform-aws-modules/terraform-aws-eks.git?ref=<sha>/...`.
+    #
+    # The practical consequence is the reason to write it down: a HIGH or
+    # CRITICAL inside somebody else's module blocks the `supply chain`
+    # required check, and the file named in that finding does not exist in
+    # this repository. Somebody debugging a blocked merge goes looking in
+    # tf/ and finds nothing. The post-init pass in `terraform and helm` is
+    # still not redundant -- it scans with `scan-type: config` over `tf`
+    # after init, so it covers what init actually resolved -- but it is not
+    # the only pass that can fail on upstream.
     exclude-downloaded-modules: false
 
 scan:
