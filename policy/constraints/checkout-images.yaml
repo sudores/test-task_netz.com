@@ -51,8 +51,29 @@ spec:
         kinds: ["Rollout"]
   parameters:
     patterns:
-      # Any ECR registry, on this platform's repository path. Anchored at both
-      # ends: without the leading ^, `evil.example/123456789012.dkr.ecr...`
-      # would match.
-      - "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/zenith/[a-z0-9-]+@sha256:[0-9a-f]{64}$"
-      # TODO: I guess we pin it to only ecr on permitted accounts
+      # This platform's two accounts, not "any ECR".
+      #
+      # `[0-9]{12}` was the gap: it matched every AWS account in existence, so
+      # an image from an attacker's own registry in any region satisfied this
+      # constraint provided the repository path began `zenith/`. Pushing to
+      # their own ECR and making it pullable is something anyone can do, so the
+      # check was asserting little more than "the reference is shaped like ECR".
+      # The signature constraint was the only thing standing behind it, and its
+      # key material is a register row rather than a control today.
+      #
+      # Anchored at both ends, which is a separate property worth keeping:
+      # without the leading `^`, `evil.example/200000000002.dkr.ecr...` matches.
+      #
+      # These are PLACEHOLDER account ids and must be replaced together with
+      # `local.accounts` in tf/main.tf -- README's register lists this file as
+      # one of the places an account id appears. A real id that is wrong here
+      # fails closed (nothing is admitted), which is the right direction.
+      #
+      # Both accounts appear in both clusters because `policy/` is one directory
+      # that both environments sync. Narrowing each cluster to its own account
+      # would mean templating this file, which moves it out of `policy/` and out
+      # of the plain-YAML review path CODEOWNERS gives it -- a worse trade than
+      # letting staging's constraint also name production's account, since
+      # neither cluster can pull from the other's registry anyway (no
+      # cross-account registry policy exists; see 0005).
+      - "^(200000000002|300000000003)\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/zenith/[a-z0-9-]+@sha256:[0-9a-f]{64}$"

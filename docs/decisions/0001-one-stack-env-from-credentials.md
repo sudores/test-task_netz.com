@@ -74,10 +74,18 @@ Costs, accepted knowingly:
 - **`.terraform/` caches the last backend**, so every environment switch needs `-reconfigure`, and
   `-migrate-state`/`-force-copy` would copy one environment's state onto another's key. Neither flag
   appears in this repository, and CI starts from a clean checkout.
-- **No offline plan artifacts.** Environment identity is an STS call, so `plan` needs real *Not a real problem, as plan always require that*
-  credentials in a real account. `fmt` and `validate` are what can be produced without one.
-- **A from-scratch apply is two-phase**, because the Helm provider's host and CA come from the *Must be explicitly documented in separated README.md in tf folder*
-  cluster module's outputs, which are unknown before the cluster exists.
+- **No offline plan artifacts.** Reviewed down from a stronger claim, because the stronger one was
+  wrong: a plan against AWS needs credentials regardless of how the environment is chosen, so
+  "needs real credentials" is not a cost this decision introduces. What it *does* remove is the
+  dummy-credential plan. A configuration whose data sources are all local can be planned offline
+  with a fake key and a local backend; deriving identity from `aws_caller_identity` makes an STS
+  call on every plan, so there is no such mode here and no module can be excepted from it either
+  (`modules/assets` derives its bucket name the same way). `fmt` and `validate` are the ceiling
+  without an account.
+- **A from-scratch apply is two-phase**, because the Helm provider's host and CA come from the
+  cluster module's outputs, which are unknown before the cluster exists. Written up in full, with
+  the sequence and the blocker that stops phase two on a private endpoint, in
+  [`tf/README.md`](../../tf/README.md).
 
 ## Alternatives considered
 

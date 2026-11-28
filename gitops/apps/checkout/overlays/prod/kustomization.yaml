@@ -7,10 +7,20 @@
 # the GitHub API, and ArgoCD does the rest. Everything else here is changed by a
 # human in a reviewed pull request.
 #
-# The two placeholders below are the pre-first-deploy state, and they are
-# deliberately invalid rather than plausible: an all-zero account id and an
-# all-zero digest. An environment that has never been deployed to must fail to
-# pull loudly, not quietly run something.
+# The two placeholders below are the pre-first-deploy state, and the digest is
+# deliberately invalid rather than plausible: all-zero, so an environment that
+# has never been deployed to fails to pull loudly instead of quietly running
+# something. No image will ever have that digest.
+#
+# The account id used to be all-zero for the same reason, and is now this
+# environment's PLACEHOLDER id from tf/main.tf's local.accounts. It had to move:
+# policy/constraints/checkout-images.yaml now pins the allowed registry to this
+# platform's two accounts rather than to any twelve digits, and
+# scripts/check-manifests.py checks rendered workloads against that same
+# pattern -- so an all-zero account id is no longer a permitted image and the
+# gate said so. The loud-failure property is unaffected, because it was always
+# the digest that guaranteed it; an unresolvable digest cannot be pulled
+# whatever the registry says.
 # ---------------------------------------------------------------------------
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -27,7 +37,7 @@ resources:
 # or inserting an entry above them would silently redirect the deploy.
 images:
   - name: checkout
-    newName: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/zenith/checkout # PLACEHOLDER until the first deploy
+    newName: 200000000002.dkr.ecr.eu-central-1.amazonaws.com/zenith/checkout # PLACEHOLDER account id, see tf/main.tf's local.accounts
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 
 # The same digest, handed to the process so /version can report what the

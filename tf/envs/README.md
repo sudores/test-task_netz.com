@@ -59,3 +59,30 @@ a state migration.
 The single legitimate exception is the one-time bootstrap described in
 `tf/s3_state/README.md`, performed by a human against each account before CI
 exists.
+
+## Why the directories are `main` and `stag`, not `prod` and `staging`
+
+They are backend *configurations*, and they are named after the state keys they
+select rather than after the environments: production's state object is
+`platform/main.tfstate` and staging's is `platform/stag.tfstate`. The brief's
+suggested layout used the environment names, and these do not match it.
+
+It is a poor pair of names and worth saying so plainly rather than defending:
+`main` reads as a branch and the abbreviation buys nothing. Worse, these are the
+third naming scheme in play — the stack derives environment names from
+`local.accounts`, and the GitHub Environments that the OIDC `sub` claim pins are
+a scheme of their own — so a reader holds a mapping in their head at exactly the
+moment a mistake is expensive. Aligning all three is the obvious cleanup, and
+the thing to know before starting it is that `local.env` is load-bearing in
+three ways at once: it is the key every `[local.env]` map is written against, it
+is a component of `local.name` and therefore of resource and SSM-parameter
+names, and it is interpolated into the deploy role's trust policy as
+`repo:<repo>:environment:<env>`. That last one has to agree with the
+`environment:` a workflow job declares, or the role simply cannot be assumed.
+What makes the current mismatch survivable is that nothing relies on the
+directory name being right:
+`.github/workflows/terraform.yml` carries the environment and the backend file
+as one matrix entry, and a run asserts the account the credentials resolve to
+against the environment the matrix claims, so a cross-wired pair fails before
+anything is read. Renaming is a state-key migration, which is the one operation
+this layout refuses to make casual, so the names stay and this section exists.
