@@ -43,3 +43,15 @@ result-*
 # checks skip this directory by name as well -- being ignored by git is not a
 # property a script reading the filesystem can see.
 .claude/
+
+# ---------------------------------------------------------------------------
+# Go build output. `go build ./...` inside app/ writes a binary named after the
+# directory, so the compiled service lands at app/app -- and a `git add -A`
+# after a build commits 9.7 MB of ELF into a repository meant to be read. That
+# happened once; this is why it cannot happen again. The Dockerfile builds to
+# /out/checkout inside the image and never into the work tree.
+# ---------------------------------------------------------------------------
+/app/app
+/app/checkout
+*.test
+*.out
