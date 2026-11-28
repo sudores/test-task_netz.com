@@ -48,6 +48,7 @@ check that stops at the first problem makes somebody run it five times.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import pathlib
 import re
@@ -296,6 +297,66 @@ def check_application(doc, report):
             )
 
 
+def check_source_is_permitted(doc, report, projects):
+    """Assert an Application's repoURL is one its own AppProject permits.
+
+    Two halves of the authorisation model that are edited in different places.
+    `global.repoURL` in charts/platform/values.yaml is one line and sets the
+    repository every Application clones; `projects.*.sourceRepos` is three
+    more lists, further down the same file, and sets the repositories each
+    AppProject will accept. Change the first without the others and ArgoCD
+    refuses every Application in the project -- "application repo ... is not
+    permitted in project" -- including the root Application that manages the
+    project, so the fix cannot be delivered by the mechanism being fixed.
+
+    This is not hypothetical and it is not caught anywhere else. Every other
+    gate in this pipeline passed a render in exactly that state: helm
+    templated it, kustomize built it, Trivy had no opinion on an ArgoCD
+    custom resource, and the `*`-in-sourceRepos check above is satisfied by a
+    list that permits one repository -- just not the one in use. The failure
+    appears at the first sync, which is after every check has gone green.
+
+    Matched with fnmatch rather than equality because ArgoCD glob-matches
+    sourceRepos, so `https://github.com/org/*` legitimately permits a
+    repository it does not name. Asserting equality would report a correct
+    configuration as broken, which is how a gate teaches people to widen one.
+    """
+    kind = doc["kind"]
+    name = dig(doc, ("metadata", "name"))
+
+    spec = dig(doc, ("spec", "template", "spec")) if kind == "ApplicationSet" else doc.get("spec")
+    spec = spec or {}
+
+    project = spec.get("project")
+    # A project this render does not define. Nothing can be concluded: its
+    # sourceRepos are not in the input, and guessing would mean either a false
+    # finding or a false pass. Reported as a gap rather than ignored silently,
+    # because an Application whose project is absent from the render is itself
+    # worth knowing about.
+    if project and project not in projects:
+        report(
+            f"{kind}/{name}: project '{project}' is not defined in any file given to this "
+            "check, so its sourceRepos could not be verified. Render the chart that defines "
+            "the project alongside the manifests that use it."
+        )
+        return
+
+    allowed = projects.get(project) or []
+    sources = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
+    for source in sources:
+        repo = source.get("repoURL")
+        if not repo:
+            continue
+        if not any(fnmatch.fnmatch(repo, pattern) for pattern in allowed):
+            report(
+                f"{kind}/{name}: repoURL '{repo}' is not permitted by AppProject/{project}, "
+                f"whose sourceRepos are {allowed}. ArgoCD refuses the Application at sync "
+                "with 'is not permitted in project'. Both halves live in "
+                "charts/platform/values.yaml: global.repoURL and projects.*.sourceRepos "
+                "have to move together."
+            )
+
+
 def check_workload(doc, report, image_patterns, required_labels):
     kind = doc["kind"]
     name = dig(doc, ("metadata", "name"))
@@ -378,21 +439,35 @@ def main() -> int:
         if not path.is_file():
             sys.exit(f"{path}: no such file. Render it before checking it.")
 
-        for index, doc in load(path):
-            checked += 1
-            kind = doc["kind"]
+    # Read everything before checking anything, because one check is not about
+    # a single object: an Application's repoURL is only wrong relative to the
+    # AppProject that has to accept it, and the two are different documents
+    # which may be in different files. Projects are indexed across all inputs
+    # rather than per file so that a render split into chart and overlays still
+    # resolves.
+    documents = [(path, index, doc) for path in paths for index, doc in load(path)]
+    projects = {
+        dig(doc, ("metadata", "name")): (doc.get("spec") or {}).get("sourceRepos") or []
+        for _, _, doc in documents
+        if doc.get("kind") == "AppProject"
+    }
 
-            def report(message, _path=path, _index=index):
-                nonlocal findings
-                findings += 1
-                print(f"{annotate}{_path}[{_index}]: {message}", file=sys.stderr)
+    for path, index, doc in documents:
+        checked += 1
+        kind = doc["kind"]
 
-            if kind == "AppProject":
-                check_appproject(doc, report)
-            elif kind in ("Application", "ApplicationSet"):
-                check_application(doc, report)
-            elif kind in POD_SPEC_PATHS:
-                check_workload(doc, report, image_patterns, required_labels)
+        def report(message, _path=path, _index=index):
+            nonlocal findings
+            findings += 1
+            print(f"{annotate}{_path}[{_index}]: {message}", file=sys.stderr)
+
+        if kind == "AppProject":
+            check_appproject(doc, report)
+        elif kind in ("Application", "ApplicationSet"):
+            check_application(doc, report)
+            check_source_is_permitted(doc, report, projects)
+        elif kind in POD_SPEC_PATHS:
+            check_workload(doc, report, image_patterns, required_labels)
 
     print(f"checked {checked} object(s) in {len(paths)} file(s), {findings} finding(s)")
     return 1 if findings else 0
