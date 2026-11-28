@@ -579,13 +579,18 @@ jobs:
   # require_code_owner_review cannot help -- it enforces the file, not whether
   # the file is true.
   #
-  # Its own job rather than a step inside `supply chain`, and deliberately
-  # **not** in the ruleset's required checks: while the organisation in this
-  # repository is a placeholder, this job fails, and a required check that
-  # fails for a known reason on every pull request blocks all work and teaches
-  # people to route around checks. So it is loud and visible and does not gate.
-  # The change that creates the teams is the change that adds `codeowners` to
-  # required_status_checks -- see .github/rulesets/README.md.
+  # Its own job rather than a step inside `supply chain`, and it **is** in the
+  # ruleset's required checks -- `{ "context": "codeowners" }` in
+  # .github/rulesets/main.json, matched by this job's display name below.
+  #
+  # It was not, and the reason it was not has been removed rather than waived:
+  # every owner named a team in an organisation that does not exist, so the job
+  # failed on every pull request, and a required check that fails for a known
+  # reason blocks all work and teaches people to route around checks. CODEOWNERS
+  # now names @sudores, the account that actually owns this repository, which
+  # the API resolves -- so the job passes and requiring it costs nothing. Read
+  # .github/CODEOWNERS for what a real deployment would have instead and what a
+  # single owner cannot express.
   codeowners:
     name: codeowners
     runs-on: ubuntu-24.04

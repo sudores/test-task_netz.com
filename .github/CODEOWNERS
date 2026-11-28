@@ -8,51 +8,75 @@
 # Last match wins, so this file reads general to specific. The order is load
 # bearing -- moving a line up can silently remove an owner.
 #
-# PLACEHOLDER teams. These are the shape the ownership should take, not real
-# handles: `zenith-ai` is a placeholder organisation and the teams do not exist.
-# A CODEOWNERS entry naming a team that does not exist is silently ignored by
-# GitHub -- no warning, no annotation -- so every line below currently requires
-# nobody, including the ones on the Terraform that mints PowerUserAccess.
+# Every owner below is `@sudores`, the account this repository actually belongs
+# to. That is deliberately a real handle and not a shape.
 #
-# That is no longer only a comment. The `codeowners` job in
-# .github/workflows/validate.yml runs scripts/check-codeowners.sh, which
-# resolves every owner here against the API and fails when one cannot be
-# confirmed to exist. It fails today, on purpose: a check that passes while the
-# ownership model does not exist is worse than the comment it replaced. It is
-# not a required status check until the teams are real, because a required
-# check that fails for a known reason on every pull request blocks all work --
-# and that one-line promotion is the last step of creating them
-# (.github/rulesets/README.md).
+# It used to name four teams in a `zenith-ai` organisation. None of them
+# existed, and a CODEOWNERS entry naming a team GitHub cannot resolve is
+# **silently ignored** -- no warning, no annotation, nothing in the pull
+# request. So every line in this file requested review from nobody, including
+# the ones on the Terraform that mints PowerUserAccess and on /.github/, where
+# a one-line diff can hand a workflow a cloud credential. A requirement
+# satisfied by nobody reads, in review, exactly like a requirement.
+#
+# The `codeowners` job in .github/workflows/validate.yml runs
+# scripts/check-codeowners.sh, which resolves every owner here against the API
+# and fails on one it cannot confirm. It stays strict: naming the real owner is
+# what makes it pass, not loosening it.
+#
+# ## What a real deployment would have here instead
+#
+# Teams, not one account. A single owner cannot express the property several
+# lines below are written for -- that a change to a security boundary needs a
+# second pair of eyes from outside the team that benefits from it -- and with
+# `required_approving_review_count: 1` it cannot even satisfy itself, because
+# GitHub does not count an author's review of their own pull request. On a
+# one-person repository that is unavoidable and it is stated rather than hidden:
+# the review requirement here is honest about who it names, not about having
+# two independent reviewers.
+#
+# The per-path lines are kept distinct anyway, each with the comment saying why
+# that path is called out, so creating the teams is a substitution into lines
+# that already exist rather than a redesign of this file. The mapping that was
+# here before, for whoever does it:
+#
+#   @sudores on /app/                     -> the service team
+#   @sudores on /tf/, /charts/, /gitops/  -> the platform team
+#   @sudores on the boundary paths        -> platform-admins AND security, both
+#   @sudores on /policy/, /.trivy.yaml,
+#             /.zap/, /SECURITY.md        -> security
 
-# Default: the platform team owns everything not claimed below.
-*                                   @zenith-ai/platform
+# Default: owns everything not claimed below.
+*                                   @sudores
 
 # The service. Owned by the people who write it, reviewed like application code.
-/app/                               @zenith-ai/checkout
+/app/                               @sudores
 
 # Infrastructure.
-/tf/                                @zenith-ai/platform
+/tf/                                @sudores
 
 # The pieces of Terraform that are security boundaries rather than
 # infrastructure. A change here changes who can do what, so it needs a second
-# pair of eyes from outside the team that benefits from the change:
+# pair of eyes from outside the team that benefits from the change -- which is
+# the one thing a single owner cannot provide, and the reason the header says so
+# rather than letting these lines imply otherwise:
 #
 #   cicd-identity  the OIDC trust policies and the deny boundary -- the only
 #                  thing standing between a workflow file and production
 #   guardrails     the budget, the deploy pause switch and the environment
 #                  tripwire
 #   s3_state       state protection: Object Lock, the KMS key, the bucket policy
-/tf/modules/cicd-identity/          @zenith-ai/platform-admins @zenith-ai/security
-/tf/modules/guardrails/             @zenith-ai/platform-admins @zenith-ai/security
-/tf/s3_state/                       @zenith-ai/platform-admins @zenith-ai/security
+/tf/modules/cicd-identity/          @sudores
+/tf/modules/guardrails/             @sudores
+/tf/s3_state/                       @sudores
 
 # GitOps. The chart decides what runs in the cluster and with which RBAC.
-/charts/                            @zenith-ai/platform
-/gitops/                            @zenith-ai/platform
+/charts/                            @sudores
+/gitops/                            @sudores
 
 # Admission control. A weakened constraint is indistinguishable from no
 # constraint, and the person weakening it is usually the person it is blocking.
-/policy/                            @zenith-ai/security @zenith-ai/platform-admins
+/policy/                            @sudores
 
 # The pipeline itself.
 #
@@ -60,28 +84,28 @@
 # obviously so. A workflow file can mint cloud credentials, write to main and
 # publish a signed artifact; a one-line change to `permissions:` or to a
 # `uses:` pin is a privilege escalation that reads like housekeeping.
-/.github/                           @zenith-ai/platform-admins @zenith-ai/security
-/.github/workflows/                 @zenith-ai/platform-admins @zenith-ai/security
-/.github/actions/                   @zenith-ai/platform-admins @zenith-ai/security
+/.github/                           @sudores
+/.github/workflows/                 @sudores
+/.github/actions/                   @sudores
 
 # And the three files that decide what the pipeline is allowed to be. Called out
 # separately from the directory above so that a future narrowing of
 # /.github/ ownership cannot quietly drop them.
-/.github/CODEOWNERS                 @zenith-ai/platform-admins @zenith-ai/security
-/.github/rulesets/                  @zenith-ai/platform-admins @zenith-ai/security
-/.github/allowed-signers            @zenith-ai/platform-admins @zenith-ai/security
+/.github/CODEOWNERS                 @sudores
+/.github/rulesets/                  @sudores
+/.github/allowed-signers            @sudores
 
 # Scripts run inside jobs that hold credentials, so they are workflow code with
 # a different extension.
-/scripts/                           @zenith-ai/platform-admins @zenith-ai/security
+/scripts/                           @sudores
 
 # Scanner configuration. Every line of it can weaken a gate, which is why it is
 # in the repository at all rather than in CLI flags.
-/.trivy.yaml                        @zenith-ai/security
-/.zap/                              @zenith-ai/security
-/app/.golangci.yml                  @zenith-ai/security @zenith-ai/checkout
+/.trivy.yaml                        @sudores
+/.zap/                              @sudores
+/app/.golangci.yml                  @sudores
 
 # Documents people act on during an incident.
-/SECURITY.md                        @zenith-ai/security
-/ON-CALL.md                         @zenith-ai/platform
-/docs/decisions/                    @zenith-ai/platform-admins
+/SECURITY.md                        @sudores
+/ON-CALL.md                         @sudores
+/docs/decisions/                    @sudores

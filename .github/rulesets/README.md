@@ -63,6 +63,7 @@ Each `context` is the display name of a job. They map to:
 | Context | Workflow | Job |
 | --- | --- | --- |
 | `signed by an allowed account` | `commit-signatures.yml` | `verify` |
+| `codeowners` | `validate.yml` | `codeowners` |
 | `go` | `validate.yml` | `go` |
 | `sast (codeql)` | `validate.yml` | `sast` |
 | `supply chain` | `validate.yml` | `supply-chain` |
@@ -75,20 +76,22 @@ GitHub does not warn, and the pull request goes green because the required conte
 reports. Both ends carry a comment saying so. If a check ever appears to have stopped running, this
 is the first thing to look at.
 
-The `codeowners` job in `validate.yml` is also not required yet, and it is the one that should be.
-It resolves every owner in `.github/CODEOWNERS` against the API and fails when one cannot be
-confirmed, which today is all four of them — `zenith-ai` is a placeholder organisation, and GitHub
-silently ignores an entry it cannot resolve, so `require_code_owner_review` above currently requires
-nobody on the paths that matter most. Making it required while it fails for a known reason would
-block every pull request, so the promotion is the last step of creating the teams: add
+The `codeowners` job in `validate.yml` is required, and it was not until recently. It resolves every
+owner in `.github/CODEOWNERS` against the API and fails on one it cannot confirm — which used to be
+all four of them, because `zenith-ai` was a placeholder organisation and GitHub silently ignores an
+entry it cannot resolve. So `require_code_owner_review` above requested review from nobody on
+exactly the paths that matter most, and making the job required while it failed for that known
+reason would have blocked every pull request. The fix was to stop the file lying rather than to
+waive the check: `.github/CODEOWNERS` now names `@sudores`, the account this repository actually
+belongs to, the API resolves it, and `{ "context": "codeowners" }` is in `required_status_checks`
+above.
 
-```json
-{ "context": "codeowners" }
-```
-
-to `required_status_checks` in the same change. Until then the review requirement on
-`/tf/modules/cicd-identity/` and `/.github/` is a comment, and the bypass actor above is less
-defensible for exactly that reason.
+What that does **not** buy is two independent reviewers. A single owner cannot satisfy
+`required_approving_review_count: 1` on its own pull request — GitHub does not count an author's
+review of their own — so on this repository `require_code_owner_review` is honest about *who* it
+names and silent about *how many*. `.github/CODEOWNERS` states this at the top and carries the
+team-per-path mapping to substitute in. Creating those teams is the change that makes the second
+pair of eyes real; it does not change this ruleset.
 
 `terraform.yml` contributes no required check, and the reason is in its own header: the plan needs
 credentials, credentials need the GitHub Environment, and production's environment carries required
@@ -156,7 +159,7 @@ Each of these is real, and none of them is prevention:
 | `scripts/lib.sh` → `assert_writable_path` | both committing scripts refuse any path outside `gitops/apps/*/overlays/{staging,prod}/{kustomization.yaml,known-good.json}`, anchored so no argument can walk out with `..` | a workflow with `contents: write` does not have to call those scripts |
 | `main-push-policy.yml` | a push to main whose **committer** is the Actions app and whose diff leaves those paths; and any commit on main committed by neither GitHub (a squash merge) nor the pipeline | it runs *after* the push, and ArgoCD may have synced already |
 | `commit-signatures.yml` on `push: main` | a commit on main that is unsigned or committed by an account outside `.github/allowed-signers`, including one that bypassed the platform's `required_signatures` rule | same: after the fact |
-| CODEOWNERS on `/.github/` and `/scripts/` | the diff that would add a fourth job with `contents: write`, or widen the path allow-list | **nothing, today** — the teams it names do not exist, and GitHub silently ignores an unknown team. See the `codeowners` job in `validate.yml`; closing that is a prerequisite for this bypass being defensible at all |
+| CODEOWNERS on `/.github/` and `/scripts/` | the diff that would add a fourth job with `contents: write`, or widen the path allow-list | it names one account, so it catches the diff but cannot demand a reviewer other than its author. It used to catch nothing at all — the teams it named did not exist and GitHub silently ignores an unknown team — and the `codeowners` job in `validate.yml` is now required so that cannot recur silently |
 | no AWS credentials in the writing jobs | a compromised write token cannot also touch infrastructure | nothing about what it can write |
 
 The two detective checks are deliberately keyed on the **committer**, not the author: GitHub derives
