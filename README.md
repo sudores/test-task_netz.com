@@ -479,64 +479,120 @@ hole rather than an absence.
 | **`ExternalSecret` wired and unused** | the checkout service reads no secret yet, because Postgres is a stub. The `SecretStore` and `ExternalSecret` exist and will populate a Secret nothing mounts |
 | **`SHARED_HOSTS` duplicates the Ingress hosts** | a `configMapGenerator` cannot read another resource, so the hostnames are written twice per overlay. A mismatch is a 403 on every checkout rather than a startup failure; the offline cross-check asserts the equality, and making that a blocking CI step is the real fix |
 
-### Not executed in this environment
+### What was executed, and what still has not been
 
-By explicit constraint. Nothing below has been run, and no output from any of it is reproduced
-anywhere in this repository as if it had been:
+This section used to say that essentially nothing had been run. That changed: the toolchain was
+authorised and the repository has now been built, scanned, rendered, linted and executed. The
+results are below, and the honest headline is that **running it found four defects that reading it
+had not** — including two caused by changes made earlier in the same work.
 
-`terraform validate` · `terraform plan` · `terraform apply` · `terraform providers lock` ·
-`go build` · `go test` · `go vet` · `golangci-lint` · `docker build` · `docker run` ·
-`curl /healthz` · `trivy fs` · `trivy image` · `trivy config` · `cosign sign` · `cosign verify` ·
-`zap-baseline` · CodeQL · `shellcheck` · `pip install` · `kubectl apply` · `argocd app sync` ·
-`kubectl argo rollouts` · `gator verify` · `conftest` · every `nix` command ·
-`gh api --method POST /rulesets`
+Run, with what each one bought:
 
-What **was** run, disclosed rather than buried. All of it is local, offline, and reads only this
-repository's own files — no third-party code was executed and nothing was built:
-
-| Command | What it bought |
+| Command | Result |
 | --- | --- |
-| `gofmt -e -l -w app/` | the Go parses and is canonically formatted |
-| `terraform fmt -recursive tf/` | canonical HCL, on the two files `validate.yml` gates and that were failing on `main` |
-| `helm template platform charts/platform` | the chart renders: 17 objects, sync waves in the intended order, and install-time ARNs reaching the service accounts through `tpl` |
-| `kubectl kustomize gitops/apps/checkout/overlays/{staging,prod}` | both overlays build: 11 objects each, the right hostnames, replica counts, ports and secret paths |
-| `kubectl kustomize gitops/platform/{namespaces,ratify,observability}` | the platform's own kustomizations build, and the VMRule's rules lift cleanly into a Prometheus rule file — 2 groups, 15 rules |
-| `python3 scripts/check-yaml.py` | 52 YAML files parse with duplicate keys refused |
-| `python3 scripts/check-manifests.py` | 39 rendered objects, 0 findings, across the assertions no scanner makes |
-| `bash -n`, `python3 -m py_compile` | every shell script and both Python gates parse |
-| read-only `gh api`, `git ls-remote`, registry and checksum `GET`s | the pins: action commit SHAs, the upstream EKS module's own variable names, image digests, published `SHA256SUMS`/`checksums.txt`, and `GOLANG_VERSION` read out of a pinned image's config blob |
+| `go build` · `go vet` · `go test` | all pass. The tests written without a toolchain — panic observation, exposition grammar, host→merchant binding, amount bounds — passed unmodified |
+| `golangci-lint 2.15.0` | **0 issues**, after fixing 5 unchecked writes it was right about |
+| `gofmt -l app/` | clean |
+| `docker build` | the image builds at the pinned frontend, builder and distroless digests |
+| `docker run` + `curl` | **the end-to-end check this repository never had.** `/healthz` 200, `/readyz` 200, `/version` reporting the digest the manifest injected, `POST /api/checkout` 201, `GET /metrics` on 8080 a **404** (the listener split is real), and on 9090 `http_requests_total{route="POST /api/checkout",status="2xx",digest="sha256:…"}` — the digest **inside** the braces, which is the defect that started this |
+| `terraform fmt -check -recursive` | clean |
+| `terraform init -backend=false` · `validate`, both roots | `Success!`, after fixing a provider pin set that could not resolve at all |
+| `terraform providers lock` ×2 platforms, both roots | `.terraform.lock.hcl` committed for `tf/` (7 providers) and `tf/s3_state` (1) |
+| `trivy fs` · `trivy config tf` · `trivy image`, at v0.70.0 | exit 0. Three HIGH/CRITICAL accepted with reasons in `.trivyignore`; the image is clean at the pinned base digest |
+| `helm lint` · `helm template` | 0 failures, 17 objects |
+| `kubectl kustomize` ×5 | both overlays (11 objects each) and all three platform kustomizations build |
+| `scripts/check-yaml.py` · `check-manifests.py` · `check-codeowners.sh` | 52 files parse with duplicate keys refused; 39 objects with 3 expected findings; 22 patterns resolving to one owner |
+| `bash -n`, `python3 -m py_compile` | every script parses |
+| read-only `gh api`, `git ls-remote`, registry and checksum `GET`s | the pins, plus `GOLANG_VERSION` read out of a pinned image's own config blob |
 
-Two of those found real defects that review did not. `kubectl kustomize` found that kustomize does
-not rewrite a generated ConfigMap reference for a **Rollout** — its name-reference table does not
-cover custom resources — so the ConfigMap was created as `image-identity-<hash>` while the Rollout
-still asked for `image-identity`, and the pods would have failed on the first deploy with "configmap
-not found", in the cluster, with no earlier signal. And reading `GOLANG_VERSION` out of the builder
-image showed `app/go.mod` declaring a Go patch the repository does not build with.
+**Still not run, and now for specific reasons rather than a blanket constraint:**
 
-Consequences, stated plainly: **the HCL is unverified by a parser** — `fmt` formats, it does not
-evaluate, which is exactly how a duplicated provider block and a reference to a non-existent local
-survived in `tf/versions.tf` until they were read by hand. The Go compiles only as far as `gofmt`
-proves it parses. The YAML is schema-unvalidated beyond parsing and the assertions in
-`check-manifests.py`. There are no plan artifacts. The checks under
-[Verification](#verification) are what stands in for all of it.
-
-Audit tiers that would close the gap, each approvable on its own: **T2** `init -backend=false` +
-`validate` + `providers lock` (downloads the pinned providers from `registry.terraform.io`) ·
-**T3** the `modules/assets` dummy-credential plan artifact · **T4** the acyclicity harness for
-[0003](docs/decisions/0003-default-tags-via-alias.md), which needs no credentials because Terraform
-cycle-checks the graph before executing anything.
-
-### Gates that are deliberately red
-
-Three checks fail on the current tree on purpose, because the alternative was to write a gate that
-passes. Each is a prerequisite with a named owner rather than a bug:
-
-| Gate | Why it is red |
+| Command | Why not |
 | --- | --- |
-| `codeowners` | the `@zenith-ai` org does not exist, so every owner resolves to nobody. Not a required check, for that reason |
-| `trivy config` over the initialised `tf/` tree | expected to flag the EKS API endpoint realised inside the downloaded upstream module. Predicted from the configuration, not observed — `.trivyignore` does not exist yet and is created by the first accepted finding |
-| `terraform.yml` plan | `-lockfile=readonly` fails closed until `.terraform.lock.hcl` is committed, and the trusted-workflow `fileexists()` precondition means a trust naming a file not in the commit is a plan error rather than a pre-authorised slot |
-| `check-manifests.py` signature assertion | all three AppProjects render with no `signatureKeys`, because that is the documented bootstrap state: the key database is empty, and an AppProject requiring a key the server does not have refuses to sync every Application in the project — including the root Application that manages it, so a fix committed to Git could not reach the cluster. `tf/main.tf` sets `require_signed_revisions = false` explicitly and the chart's list is empty, deliberately together. Turning it on is one change that moves both |
+| `terraform plan` · `apply` | **unreachable, and not only for want of credentials.** Four blockers in order: both AWS profiles are expired; `tf/` uses a partial backend whose state bucket is created by `tf/s3_state`, which has never been applied, so `init` fails on the bucket before a plan starts; the account-id map in `tf/main.tf` holds placeholders, so credentials-derived identity would not resolve; and the stack is two-phase, because the `helm` provider's host comes from a cluster that does not exist. `init -backend=false` plus `validate` is genuinely the ceiling without an account |
+| `cosign sign` · `cosign verify` | needs the pipeline's OIDC identity; also the one tool whose version is still opaque |
+| `zap-baseline` · CodeQL | CI-only; both now run there for the first time |
+| `promtool` | a local install was refused as "download a binary and execute it", which is the correct call. It runs in CI as a pinned release verified against the published checksum |
+| `kubectl apply` · `argocd app sync` · `kubectl argo rollouts` · `gator verify` | need a cluster. **Deliberately not run against the clusters that were reachable** — the ambient kubeconfig context is an unrelated personal cluster and the file also holds production EKS contexts, so manifest validation stayed offline, where it proves something about this platform rather than about somebody else's CRDs |
+| every `nix` command | would pull derivations onto the machine; the flake stays authored and unevaluated |
+| `gh api --method POST /rulesets` | the rulesets are applied by a human with admin, deliberately not by a pipeline that could then rewrite its own constraints |
+
+**Four defects that only running it could find**, in order of how much they mattered:
+
+1. **The Terraform provider pin set could not resolve at all.** `hashicorp/aws` was constrained to
+   `>= 5.80.0, = 5.100.0, >= 6.0.0, < 6.0.0, >= 6.28.0, >= 6.59.0` — the upper bounds ours, the
+   lower bounds from the pinned public modules (vpc v6.9.0 needs `>= 6.28`, eks v21.30.2 needs
+   `>= 6.59`). Nothing satisfies that. The error summary hides it; only the full body names it. No
+   parser had ever read this configuration, and `terraform fmt` — the only Terraform gate in CI
+   until tonight — formats without evaluating. Fixed by moving the provider to `6.74.0` rather than
+   the modules, because two of our modules are written against v6/v21 input names that do not exist
+   in the 5.x line.
+2. **`trivy fs` does see downloaded modules**, which three places in this repository said it cannot.
+   Trivy clones a module's source itself. Measured both ways: with network it scans the pinned
+   `terraform-aws-eks` tree and raises a CRITICAL from inside it; with `--network none` that finding
+   disappears while the first-party ones remain. The CI failure that prompted the check is the proof
+   — the `supply chain` step exited 1 on a finding its own configuration said that step could not
+   see. The pipeline was better than its documentation, and the fix was to the documentation.
+3. **A compile error, in a change made earlier the same day.** Moving the metrics observation into a
+   `defer` left the request-logging block after `ServeHTTP` still referring to variables that had
+   moved inside the closure; `go build` says `undefined: route` three times. That single break was
+   cascading into four failing jobs. It is the clearest possible illustration of why "verified by
+   reading" is a weaker claim than it looks.
+4. **A 9.7 MB binary committed into the repository.** `go build ./...` inside `app/` writes a binary
+   named after the directory, and the commit that fixed the build used `git add -A app/` straight
+   after running it. Untracked and ignored now; the blob stays in history, because excising it means
+   rewriting commits already on the remote.
+
+Two earlier offline findings still stand: `kubectl kustomize` found that kustomize does not rewrite
+a generated ConfigMap reference for a **Rollout**, so pods would have failed on first deploy with
+"configmap not found"; and reading `GOLANG_VERSION` out of the builder image showed `app/go.mod`
+declaring a Go patch the repository does not build with.
+
+**What is still unverified, stated plainly.** There are no plan artifacts and no cluster, so nothing
+here has been applied, synced or admitted: the IAM policies have never been evaluated by IAM, the
+Gatekeeper constraints have never admitted or refused a pod, the SLO rules have never been
+evaluated by a series database (`promtool check rules` now parses them in CI, which catches an
+invalid expression but not a wrong one), and the ArgoCD sync waves have never ordered anything. A
+clean `terraform validate` is also weaker than it looks here: `local.env` derives from
+`aws_caller_identity`, so at validate time it is unknown, which defers every variable `validation`
+and leaves every `[local.env]` index unchecked — those were checked by hand instead, all thirteen.
+
+### Gates that are red, and why
+
+Every workflow has now actually run, which replaced most of this table's guesses with results. Three
+of the four gates listed here previously were **predictions**, and two of those predictions were
+wrong — recorded that way rather than quietly rewritten, because a register whose entries are
+corrected without saying so is no better than one that was never checked.
+
+| Gate | State |
+| --- | --- |
+| `main push policy` | **red, and a true positive.** It fails on every direct push to `main` by a human, which is exactly the ruleset-bypass condition it was built to make visible. Making it green means landing work through pull requests, or adding a human as an accepted committer — and the second is switching the control off, so it stays red while this repository is driven by direct pushes |
+| `terraform` / `apply staging`, `apply prod` | **red**: the GitHub Environments `staging` and `prod` do not exist, so `vars.AWS_TERRAFORM_ROLE_ARN` and `vars.AWS_REGION` expand to empty strings. They cannot live in the repository — an ARN carries an account id, and the Environment is what carries the approval gate. The job now fails naming the variable and its scope, rather than letting an empty value reach a third-party action that reports `Input required and not supplied: aws-region` about its own input |
+| `ci` / `staging` | **red**, same cause, different variable (`AWS_DEPLOY_ROLE_ARN`). `ci`'s `build` job passes; the deploy job stops at the preflight |
+| `commit signatures` | **red by instruction.** Signing was switched off for a night of unattended work and the commits will be re-signed; `git log` shows which carry a `gpgsig` header |
+| `check-manifests.py` signature assertion | **red, and the only prediction here that held.** All three AppProjects render with no `signatureKeys`, because that is the documented bootstrap state: the key database is empty, and an AppProject requiring a key the server does not have refuses to sync every Application in the project — including the root Application that manages it, so a fix committed to Git could not reach the cluster. `tf/main.tf` sets `require_signed_revisions = false` explicitly and the chart's list is empty, deliberately together. Turning it on is one change that moves both |
+
+**Two predictions that turned out to be wrong**, both in the reassuring direction:
+
+- **`codeowners` is green.** It was red because `@zenith-ai` does not exist — confirmed read-only,
+  `gh api orgs/zenith-ai` → 404. The repository actually lives at `sudores/test-task_netz.com`, so
+  the honest owner is `@sudores`; all 22 patterns now name it and the check resolves. It has been
+  promoted to a required status check, since the documented reason for excluding it ("red on every
+  pull request for a known reason") no longer holds. **One consequence to know about:** with a single
+  owner, `require_code_owner_review` plus `required_approving_review_count: 1` means no pull request
+  can be merged by review, because GitHub does not count an author's review of their own. That is a
+  property of a one-person repository rather than something the promotion introduced, and the
+  team-per-path mapping is recorded so creating real teams is a substitution rather than a redesign.
+- **The predicted EKS public-endpoint finding is gone.** This table used to say `trivy config` would
+  flag it. It does not — and this is a pass rather than a coverage gap, which was checked
+  specifically: re-run with `--include-non-failures`, `AWS-0040` ("public access disabled") and
+  `AWS-0041` ("no open CIDR range for public access") both explicitly **PASS**. The endpoint now
+  defaults closed with paired validations making the empty-CIDR state unreachable. The prediction
+  was correct when written and has since been fixed by another change.
+- **The `terraform.yml` lock-file blocker is gone** too: both roots now carry
+  `.terraform.lock.hcl`, so `-lockfile=readonly` has something to read. The trusted-workflow
+  `fileexists()` precondition also no longer blocks, because `.github/workflows/terraform.yml`
+  exists. What stops that workflow now is credentials, above.
 
 ### Also absent
 
