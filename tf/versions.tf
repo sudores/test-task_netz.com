@@ -25,9 +25,18 @@ terraform {
     # in the 5.x/20.x lines. Moving the provider was the change that kept that
     # work; moving the modules back would have discarded it.
     #
-    # The one 6.x break this configuration actually hit is the aws_region data
-    # source: `.name` is gone, `.region` replaces it. Fixed at the five call
-    # sites in modules/.
+    # No 6.x schema break actually bit this configuration: both roots validate
+    # clean. docs/supply-chain-pins.md predicted one -- "6.x renames
+    # data.aws_region.name to .region" -- and that is not what 6.x did. Read out
+    # of the pinned provider's own schema, `name` is still there and still a
+    # string, marked deprecated, alongside the `region` attribute that replaces
+    # it. So the five call sites in modules/ moved to `.region` to stop carrying
+    # a deprecation, not because they would otherwise have failed. The two in
+    # s3_state/ moved with them, and the value is identical, which matters there
+    # because the state bucket's name is built from it.
+    #
+    # Worth knowing rather than discovering: `id` on that data source is
+    # deprecated in 6.x too, and nothing here reads it.
     aws = {
       source  = "hashicorp/aws"
       version = "= 6.74.0"
