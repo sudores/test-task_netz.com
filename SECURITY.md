@@ -449,9 +449,27 @@ The paired fix matters as much: `scan.skip-dirs` was `**/.terraform`, which also
 `exclude-downloaded-modules: false` from a setting that looks unrelated. It is now narrowed to
 `**/.terraform/providers` and `**/.terraform/plugins`.
 
-Note also what it takes for any of this to do anything: downloaded modules only exist on disk after
-`terraform init`. The repository-wide `trivy fs` pass runs on a fresh checkout and therefore covers
-first-party Terraform only; the pass that can see upstream is the one in the `iac` job.
+An earlier version of this paragraph claimed that none of it does anything in the `fs` pass, because
+downloaded modules only exist on disk after `terraform init`. **That was wrong, and it was measured
+wrong in both directions before being corrected here.** Trivy's Terraform scanner fetches remote
+module sources itself, `git clone`-ing them into its own cache — no `init` required. With network, the
+repository-wide `fs` pass lists
+`git::https:/github.com/terraform-aws-modules/terraform-aws-eks.git?ref=25c846a3…/node_groups.tf`
+among its scanned targets and raises a finding from inside it; with `--network none` it logs
+`Failed to load module. Maybe try 'terraform init'?` and that finding disappears while the
+first-party ones remain. The CI failure that prompted the check is itself the proof: the `supply
+chain` job's `fs` step exited 1 on a finding its own configuration said that step could not see.
+
+So the pipeline is better than it was documented to be, and the `iac` job's post-`init` pass earns
+its place for a different reason than the one previously given: after `init` the module set is
+resolved locally and deterministically, rather than re-cloned over the network on every scan.
+
+Which exposes a quieter problem, recorded because it is the same shape as the defect above. Upstream
+coverage in the `fs` pass is **silently network-dependent**: on a runner that cannot reach
+github.com, Trivy logs the error, carries on, and still exits 0 if first-party Terraform is clean.
+The gate degrades from "sees upstream" to "first-party only" without failing — exactly what
+`exclude-downloaded-modules: true` did, triggered by egress policy instead of a config line. The fix
+is a step that fails on `Failed to load module` rather than trusting a green exit.
 
 A caveat on the finding itself, because this is a document that is going to be read against the
 code: the comment in `.trivy.yaml` describes the API endpoint as public to `0.0.0.0/0` in the

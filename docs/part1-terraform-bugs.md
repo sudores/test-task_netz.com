@@ -163,11 +163,24 @@ to pass two values that disagree — and the issuer one removes the silent failu
 
 ## Honest notes
 
-- **Trivy check names, not AVD IDs.** The check names above are the ones these defects map to.
-  I have deliberately not quoted numeric `AVD-AWS-####` identifiers, because Trivy has not been run in
-  this environment (see the Mock & Non-Execution Register in the README) and I will not transcribe IDs
-  I have not verified against a real scan. CI runs `trivy config` on this module, so the exact IDs
-  appear in the first pipeline run.
+- **Trivy check names, not AVD IDs — and now a measured correction.** The check names above are the
+  ones these defects map to. The numeric `AVD-AWS-####` identifiers were deliberately not quoted,
+  because Trivy had not been run and transcribing unverified IDs is how a document starts being
+  wrong in a way nobody checks.
+
+  Trivy **has** now been run, at the version the gate installs (v0.70.0), over `tf/` and over the
+  whole repository. The useful result is a negative one: **none of the three HIGH/CRITICAL findings
+  it raises is in this module.** They are `AVD-AWS-0104` (unrestricted egress, inside the downloaded
+  `terraform-aws-eks` module), `AVD-AWS-0095` (an SNS topic in `modules/detection`) and
+  `AVD-AWS-0132` (the access-log bucket in `modules/guardrails` using SSE-S3, which Trivy's own
+  check text says is the correct choice for a logging destination). All three are accepted with
+  reasons in `.trivyignore`.
+
+  So the defects described above are fixed as far as this scanner can tell, and the honest caveat is
+  the one that was always there: a scanner agreeing with you is weaker evidence than it looks, since
+  it only checks what it has a policy for. The IRSA trust-policy defect — a `sub`-unscoped trust
+  assumable by every service account in the cluster — is the most serious bug in this file and no
+  Trivy policy covers it.
 - **Access logging needs a target bucket**, which is a platform-level concern rather than this
   module's, so it is an input and the root passes the account log bucket that `modules/guardrails`
   creates. Left `null` the logging resource is skipped and Trivy's `aws-s3-enable-bucket-logging`

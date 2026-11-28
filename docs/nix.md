@@ -190,7 +190,7 @@ says which) or still marked open.
 | `crane` checksums | same, `craneAsset` | **Resolved** for both platforms, from the release's `checksums.txt`. The Linux value is the strongest checksum in this file: it is also in `.github/actions/ecr-session/action.yml` and CI re-verifies it on every run — and the published file matched that pin exactly, which is the evidence the two agree. Nothing re-verifies the darwin value, since CI is `linux/amd64` only. |
 | archive layout assumptions | `nix/toolchain.nix`, `sourceRoot` and each `installPhase` | Unverified: the terraform zip is assumed flat, the golangci-lint tarball is assumed to hold one top-level directory, the crane tarball is assumed flat. A wrong assumption fails the unpack or the install loudly — it cannot install the wrong binary silently, which is the property that matters when the claim cannot be checked. |
 | dynamic linking assumption | `nix/toolchain.nix`, the comment on terraform's `installPhase` | These are assumed to be statically linked pure-Go binaries, so no `autoPatchelfHook`. If a release ever links against libc the symptom on Linux is `terraform: no such file or directory` on a binary that plainly exists, and the fix is to add the hook. |
-| Trivy's version | not a placeholder — genuinely unknown | `gh api repos/aquasecurity/trivy-action/contents/action.yaml?ref=ed142fd0673e97e23eac54620cfb913e5ce36c25 --jq '.content' \| base64 -d \| grep -i version`. Whatever that says is the version CI scans with; until somebody looks, the shell's `trivy` is a different scanner from the gate's and the finding sets can differ. The same applies to `cosign` via `sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab`. |
+| Trivy's version | **resolved: v0.70.0** | Somebody looked. `aquasecurity/setup-trivy` prints it in the workflow run log, and `gh api repos/aquasecurity/trivy-action/contents/action.yaml?ref=ed142fd0673e97e23eac54620cfb913e5ce36c25 --jq '.content' \| base64 -d \| grep -i version` resolves it without running anything. The scans recorded in README's register were run on that exact version, so the shell and the gate are the same scanner. Still unresolved for `cosign` via `sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab`. |
 
 ## What is deliberately not here
 
@@ -253,7 +253,10 @@ is self-contained.
   numbers. Resolving it means moving `app/go.mod` and `app/Dockerfile`'s builder digest to the same
   patch in the same commit. That is the honest cost of "the shell runs what CI runs", and it is
   cheaper than meeting it as a gofmt diff on an unrelated pull request.
-- **Trivy and cosign cannot be version-matched from this repository at all**, because the version
-  each runs is chosen inside a pinned third-party action.
+- **cosign cannot be version-matched from this repository; Trivy now can.** Trivy is **v0.70.0** —
+  `aquasecurity/setup-trivy` states it in the run log, so the shell and the gate can be the same
+  scanner, and the local scans recorded in README's register were run on that version. The original
+  claim stands for `cosign`, whose version is chosen inside `sigstore/cosign-installer` and has not
+  been looked up.
 - **`helm`, `shellcheck`, `python3`, `jq`, `yq`, `gh`, `git` and `curl` are matched to nothing**:
   CI takes them from the `ubuntu-24.04` runner image, which has no version pin.
