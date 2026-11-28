@@ -53,7 +53,7 @@ locals {
 
   # PLACEHOLDER zone. Kept next to the hostnames built from it.
   cloudflare = {
-    zone_id     = "cf11111111111111111111111111111111"
+    zone_id     = "cf111111111111111111111111111111" # PLACEHOLDER, 32 hex
     root_domain = "zenith-ai.example"
   }
 

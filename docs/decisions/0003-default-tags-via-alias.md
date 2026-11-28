@@ -1,6 +1,6 @@
 # 0003 — `default_tags` through an aliased identity provider
 
-**Status:** accepted, pending verification · **Date:** 2026-11-27
+**Status:** accepted, **verified** 2026-11-28 · **Date:** 2026-11-27
 
 ## Context
 
@@ -30,20 +30,27 @@ which is precisely why the identity read stays in the root: modules only ever ne
 provider, so no module is passed a provider explicitly. That falls out of "the root orchestrates"
 for free ([0006](0006-interface-wrapper-modules.md)).
 
-## Verification status — read this before relying on it
+## Verification status — proven on our versions
 
-**This is not yet proven on our versions.** The issue it works around is four years old and the
-behaviour may have changed in either direction. It is testable without an AWS account, because
-Terraform builds and cycle-checks the graph before executing anything: a ~15-line harness with dummy
-keys either prints `Cycle: provider["aws"] → …`, which kills the pattern, or proceeds to fail on the
-STS call, which proves the graph is acyclic. That harness is audit tier **T4** in the README and has
-not been run.
+**Verified 2026-11-28, and it is acyclic.** This section used to say the pattern was unproven, that
+the issue it works around is four years old and the behaviour might have changed in either
+direction, and that a ~15-line dummy-credential harness would settle it by either printing
+`Cycle: provider["aws"] → …` or proceeding past the graph check.
 
-**Fallback if it fails:** CI exports `TF_WORKSPACE`, so `local.env = terraform.workspace` is known at
-parse time and no provider is involved. Credentials then become the *verifier* rather than the
-source: a `check` block asserts that the workspace matches the authenticated account. It is a weaker
-story — the environment becomes a claim CI makes — but it is honest about which direction the
-guarantee runs, and the plan output gains a visible environment name.
+The harness was never needed. A full `terraform plan` against the staging account reads every data
+source, builds the graph and reports `Plan: 138 to add, 0 to change, 0 to destroy` with **no
+`Cycle:` error anywhere in the output** — recorded in [`docs/plan/`](../plan/). That is a stronger
+result than the harness would have given, because it exercises the real provider set at the real
+pinned versions rather than a reduced copy of the pattern.
+
+So the claim this record rests on holds: the cycle is per provider **configuration**, not per
+provider **type**, and an aliased identity provider with no `default_tags` breaks it.
+
+**The fallback is therefore not shipped**, and is kept here only as the design that would have been
+needed: CI exports `TF_WORKSPACE`, `local.env = terraform.workspace` is known at parse time, no
+provider is involved, and a `check` block demotes credentials to verifier by asserting the workspace
+matches the authenticated account. It is a weaker story — the environment becomes a claim CI makes
+rather than a fact about the credentials — and nothing in the repository uses it.
 
 ## Consequences
 

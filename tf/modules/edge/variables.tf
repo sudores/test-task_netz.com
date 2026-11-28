@@ -1,6 +1,22 @@
 variable "zone_id" {
   description = "Cloudflare zone fronting the platform."
   type        = string
+
+  # The provider enforces this itself, and that is the problem: it enforces it
+  # at plan time, per resource, after every data source in the stack has been
+  # read. A malformed id therefore surfaced as three identical
+  # "Invalid Attribute Value Match" errors several hundred resources into a
+  # plan, which is where this repository's own placeholder spent its life --
+  # it was 34 characters, `cf` followed by thirty-two 1s, and no gate in the
+  # repository had an opinion about that.
+  #
+  # Checked here so it fails at `validate`, with no credentials and no network,
+  # naming the variable rather than three rulesets that are only the first
+  # resources to touch it.
+  validation {
+    condition     = can(regex("^[0-9a-f]{32}$", var.zone_id))
+    error_message = "zone_id must be exactly 32 lowercase hexadecimal characters, as Cloudflare issues them."
+  }
 }
 
 variable "fqdn" {

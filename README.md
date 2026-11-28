@@ -59,7 +59,7 @@ there is one stack, re-initialised against a different backend file — and the 
 *derived* by looking the authenticated account up in a map:
 
 ```hcl
-accounts = { "200000000002" = "prod", "300000000003" = "staging" }
+accounts = { "200000000002" = "main", "843079023036" = "stag" }
 env      = local.accounts[data.aws_caller_identity.current.account_id]
 ```
 
@@ -152,8 +152,9 @@ path exists because of it.
 
 ### Also decided, and worth a look
 
-`default_tags` through an aliased identity provider to break a provider↔data cycle — **pending
-verification** ([0003](docs/decisions/0003-default-tags-via-alias.md)) · root orchestrates while
+`default_tags` through an aliased identity provider to break a provider↔data cycle — **verified: the
+plan builds a graph and reports 138 resources to add, with no `Cycle:` error**
+([0003](docs/decisions/0003-default-tags-via-alias.md)) · root orchestrates while
 modules own resources and hide which upstream module they wrap
 ([0006](docs/decisions/0006-interface-wrapper-modules.md)) · exactly two Helm releases, then ArgoCD
 owns the cluster ([0007](docs/decisions/0007-two-helm-releases-then-gitops.md)) · Terraform runs only
@@ -275,8 +276,8 @@ Say the new one is `dev`, in account `400000000004`.
 
    ```hcl
    accounts = {
-     "200000000002" = "prod"
-     "300000000003" = "staging"
+     "200000000002" = "main"
+     "843079023036" = "stag"
      "400000000004" = "dev"        # new
    }
    ```
@@ -398,9 +399,10 @@ What has actually been checked, and how — since nothing has been run:
 - **Rendered, not just parsed.** The chart and both overlays were rendered locally (see the register
   below), which is what caught the kustomize name-reference bug.
 
-Not yet verified, and it matters: any `plan`, the acyclicity
-of the `default_tags` alias pattern ([0003](docs/decisions/0003-default-tags-via-alias.md)), and
-everything that needs a cluster or an account. (`terraform fmt` and `validate` have since been run
+Not yet verified, and it matters: everything that needs a cluster, and `apply` of any kind.
+A `plan` has since been run against the staging account and is recorded in
+[`docs/plan/`](docs/plan/); it also settled the acyclicity of the `default_tags` alias pattern
+([0003](docs/decisions/0003-default-tags-via-alias.md)). (`terraform fmt` and `validate` have since been run
 and are recorded below; this sentence named them for longer than it was true.) Everything that needs a runner — the Go build and tests, the image build, both scanners, the DAST
 job and the `.golangci.yml` schema. The pipeline is written; it has never executed.
 Those are audit tiers T1, T2 and T4 — see the register below.
@@ -513,7 +515,7 @@ Run, with what each one bought:
 
 | Command | Why not |
 | --- | --- |
-| `terraform plan` · `apply` | **unreachable, and not only for want of credentials.** Four blockers in order: both AWS profiles are expired; `tf/` uses a partial backend whose state bucket is created by `tf/s3_state`, which has never been applied, so `init` fails on the bucket before a plan starts; the account-id map in `tf/main.tf` holds placeholders, so credentials-derived identity would not resolve; and the stack is two-phase, because the `helm` provider's host comes from a cluster that does not exist. `init -backend=false` plus `validate` is genuinely the ceiling without an account |
+| `terraform plan` | **run against the staging account; 138 resources to add, 4 errors, output in [`docs/plan/stag.plan.txt`](docs/plan/stag.plan.txt).** Three of the four original blockers are gone: credentials work, a state bucket exists, and `local.accounts` names the real staging account so `local.env` resolves. What remains is the two-phase stack — the upstream EKS node-group module's `count` depends on values only an apply can know — and one bootstrap dependency, `data.aws_kms_alias.evidence` reading `alias/zenith-cloudtrail`, which `tf/s3_state` creates and which has never been applied here. `apply` has never been run and the stack is two-phase, because the `helm` provider's host comes from a cluster that does not exist. `init -backend=false` plus `validate` is genuinely the ceiling without an account |
 | `cosign sign` · `cosign verify` | needs the pipeline's OIDC identity; also the one tool whose version is still opaque |
 | `zap-baseline` · CodeQL | CI-only; both now run there for the first time |
 | `promtool` | a local install was refused as "download a binary and execute it", which is the correct call. It runs in CI as a pinned release verified against the published checksum |
@@ -629,7 +631,7 @@ rather than a missing file, with two exceptions:
 
 | Brief | Missing |
 | --- | --- |
-| Part 1 and Part 2 — plan output | **no `terraform plan` output anywhere, and the brief asks for it in Part 1 explicitly.** Environment identity is an STS call, so no root can be planned without real credentials in a real account. An earlier version of this row also claimed `modules/assets` could be planned offline in a throwaway harness and was "available on request"; that contradicted [`docs/part1-terraform-bugs.md`](docs/part1-terraform-bugs.md), which is right — the module reads `aws_caller_identity` to derive its bucket name, so it has no offline path either. `fmt -check` and `validate` are what exist instead, recorded above |
+| Part 1 and Part 2 — plan output | **a plan now exists** ([`docs/plan/stag.plan.txt`](docs/plan/stag.plan.txt)) and does not complete: 138 resources are planned and 4 errors remain, both causes named in the row above and in that directory's README. What the brief asks for in Part 1 — a clean plan of the repaired `modules/assets` — is still not produced, because that module is planned only as part of this stack. Environment identity is an STS call, so no root can be planned without real credentials in a real account. An earlier version of this row also claimed `modules/assets` could be planned offline in a throwaway harness and was "available on request"; that contradicted [`docs/part1-terraform-bugs.md`](docs/part1-terraform-bugs.md), which is right — the module reads `aws_caller_identity` to derive its bucket name, so it has no offline path either. `fmt -check` and `validate` are what exist instead, recorded above |
 | Optional | pipeline-run screenshots and a staging URL |
 
 One forward reference remains, and it is intentional: `known-good.json` does not exist in either
