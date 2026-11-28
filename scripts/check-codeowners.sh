@@ -31,13 +31,27 @@
 #   gh auth login --scopes read:org
 #   scripts/check-codeowners.sh
 #
-# In CI it will usually report that it cannot confirm the teams, and fail. That
-# is the honest result while the organisation in this repository is a
-# placeholder, and it is the point: the alternative is a check that passes and
-# an ownership model that does not exist. The way to make it green is to create
-# the teams and give the job a token that can read them -- at which point it
-# belongs in the ruleset's required checks, which is a one-line change
-# documented in .github/rulesets/README.md.
+# This used to say CI would "usually report that it cannot confirm the teams,
+# and fail", which was true of the placeholder `@zenith-ai/*` entries: the
+# organisation did not exist (`gh api orgs/zenith-ai` -> 404), GitHub ignores an
+# unresolvable CODEOWNERS line without saying so, and the review requirement on
+# the files that mint credentials therefore resolved to nobody. A check that
+# failed loudly was the honest result.
+#
+# CODEOWNERS now names `@sudores`, the account that actually owns this
+# repository, so every pattern resolves and this exits 0 -- and with the stated
+# reason for excluding it gone, the `codeowners` job is a required status check.
+# A user resolves through the public `users/{login}` endpoint, so the default
+# `GITHUB_TOKEN` is enough and no `read:org` scope is needed; the team path
+# below still is, which is why that code and this comment both stay.
+#
+# One consequence of being required, stated here because it is easy to meet by
+# surprise: a single owner plus `require_code_owner_review` and
+# `required_approving_review_count: 1` means no pull request can be merged by
+# review, because GitHub does not count an author approving their own. That is a
+# property of a one-person repository rather than of this check. The
+# team-per-path mapping is recorded in .github/CODEOWNERS so that creating real
+# teams is a substitution rather than a redesign.
 #
 # Usage:
 #   check-codeowners.sh [path to CODEOWNERS]
