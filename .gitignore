@@ -55,3 +55,13 @@ result-*
 /app/checkout
 *.test
 *.out
+
+# ---------------------------------------------------------------------------
+# Python bytecode. scripts/check-manifests.py and scripts/check-yaml.py are
+# run as programs, never imported, so nothing here is an input to anything --
+# but an interpreter that touches them still leaves scripts/__pycache__/ in the
+# work tree, and two .pyc files were committed from it once (5aac820). Build
+# output, ignored for the same reason as /app/app above.
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
