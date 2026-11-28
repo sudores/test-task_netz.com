@@ -83,6 +83,49 @@ The run also confirmed, as a side effect, that environment identity resolves
 from credentials as designed: `data.aws_caller_identity.current` returned the
 staging account and every `[local.env]` lookup resolved against `stag`.
 
+## There is no `main.plan.txt`, and why
+
+The same plan was attempted for production and cannot run. Recorded here rather
+than left as an absence, because the absence looks like an omission and is not:
+
+```
+terraform -chdir=tf init -reconfigure -lockfile=readonly \
+  -backend-config=envs/main/main.hcl
+
+Error: Failed to get existing workspaces: S3 bucket
+"zenith-tfstate-200000000002-eu-central-1" does not exist.
+```
+
+Two independent reasons, and neither is fixable from this machine:
+
+1. **There is one AWS account available, and `local.accounts` maps it to
+   `stag`.** Environment identity is derived from the credentials
+   ([0001](../decisions/0001-one-stack-env-from-credentials.md)), so running
+   with these credentials produces a `stag` plan whatever backend file is
+   passed — pointing them at production's backend does not make a production
+   plan, it makes a cross-wired one.
+2. **Production's account id in `local.accounts` is still the placeholder
+   `200000000002`**, so its state bucket — which lives in production's own
+   account by design ([0004](../decisions/0004-state-in-each-account.md)) —
+   does not exist to be read.
+
+The failure above is worth having for its own sake, though, because it is the
+first time the state-per-account interlock has been exercised rather than
+asserted. The run stops at `init`, on the backend, **before a single resource or
+data source is read**. That is the property [0004](../decisions/0004-state-in-each-account.md)
+claims and the reason that record prefers a bucket per account over a shared one
+with prefix conditions: the binding between an environment's state and its
+credentials is a fact about where the bucket lives, not a policy somebody has to
+maintain correctly.
+
+In a real two-account estate the same attempt fails as `AccessDenied` rather
+than `NoSuchBucket` — different error, same guarantee, and still before
+anything is read.
+
+To produce `main.plan.txt`: real credentials for a second account, that account
+id in `local.accounts`, and `tf/s3_state` applied there to create the bucket and
+the CloudTrail key.
+
 ## One defect this found in the repository
 
 Before the zone id was corrected, the plan failed three further times:
